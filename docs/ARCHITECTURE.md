@@ -33,7 +33,7 @@ The program is a USB network *host* in userspace. It speaks the phone's tetherin
 
 ### Phone → Mac (receive)
 
-1. `usbio::RxRing` keeps **8 bulk-IN transfers** permanently queued with libusb, so the phone never waits for a free buffer. The buffer size is the protocol's: 16 KiB for RNDIS (`HOST_MAX_TRANSFER`); the NTB input size for NCM (at most 16 KiB if the phone accepts `SET_NTB_INPUT_SIZE`, otherwise what it advertises, up to 64 KiB); and 1,518 bytes for ECM (header, 1500-byte MTU and 4 spare).
+1. `usbio::RxRing` keeps **8 bulk-IN transfers** permanently queued with libusb, so the phone never waits for a free buffer. The buffer size is the protocol's: 16 KiB for RNDIS (`HOST_MAX_TRANSFER`); the NTB input size for NCM (at most 16 KiB if the phone accepts `SET_NTB_INPUT_SIZE`, otherwise what it advertises, up to 64 KiB); and 1,518 bytes for ECM (header, 1500-byte MTU and 4 spare). NCM and ECM sizes are rounded up to a multiple of the bulk max packet size, so a full last packet cannot overflow the buffer.
 2. On completion, the libusb event thread calls `Link::on_phone_transfer`, which splits the transfer into Ethernet frames with the protocol's parser (`rndis::parse_packets`, `ncm::parse_ntb`, or one frame per transfer for ECM) and handles each frame:
    - frames that aren't IPv4 or ARP are dropped. Unicast frames with a wrong destination MAC are rewritten to ours (a point-to-point link; Linux applies the same fix for ZTE devices);
    - before the NIC exists, the only consumer is the DHCP readiness client, which is handed UDP port 68 payloads and drops everything else;
@@ -52,8 +52,8 @@ The program is a USB network *host* in userspace. It speaks the phone's tetherin
 | Thread / process | Blocks on | Role |
 |---|---|---|
 | main | condition variable (USB change / stop), 5 s tick while online | Device loop, session setup and teardown, supervision, status file |
-| `usb-events` | `libusb_handle_events` | Async transfer completions (receive path runs here), hotplug callbacks |
-| `nic-tx` | `poll(bpf, self-pipe)` | Transmit path |
+| `usb-events` (interactive QoS) | `libusb_handle_events` | Async transfer completions (receive path runs here), hotplug callbacks |
+| `nic-tx` (interactive QoS) | `poll(bpf, self-pipe)` | Transmit path |
 | ctrlc handler | signal | Sets the stop flag, wakes waiters |
 | `__guard` (separate process) | kqueue `EVFILT_PROC/NOTE_EXIT` | Cleans up if the main process dies uncleanly |
 
@@ -88,8 +88,10 @@ While online and idle, the timers are the 5 s supervision tick (with a configura
 
 While no phone can be driven, `tether::run` looks for Android phones with tethering off and USB debugging on, and `adb.rs` asks each to switch with `svc usb setFunctions` (Android 9 or later). `--no-adb` turns this off.
 
-- The function that last worked for that phone is tried first. Otherwise `rndis` is chosen three times out of four, and `ncm` the fourth.
-- An attempt skipped because adb is not ready (not listed as a device yet) does not count, and is retried after about 2 s. Attempts that reach the phone are at least 20 s apart.
+- The function that last worked for that phone is tried first, and forgotten after three commands without a link. Otherwise `rndis` is chosen three times out of four, and `ncm` the fourth.
+- Only a command the phone received uses up a turn. Those are at least 20 s apart.
+- An attempt skipped because adb does not list the phone yet is retried after 2 s (5 s, then 10 s, if it stays that way). A phone waiting for "Allow USB debugging" is retried every 5 s for a minute, then every 30 s.
+- A phone whose NCM link macOS claimed but never turned into an interface is sent `rndis`, at intervals growing from 20 s to 5 minutes.
 - `adb` never runs as root (see [SECURITY.md](../SECURITY.md)).
 
 ## Invariants
@@ -105,10 +107,10 @@ While no phone can be driven, `tether::run` looks for Android phones with tether
    - Foreground mode creates it per session and removes it on exit.
    - Background (installed) mode keeps it permanently, the way macOS keeps a USB Ethernet adapter's service, and only `uninstall` removes it.
    - `cleanup_leftovers` never removes an installed service.
-6. **"Running" means PID and executable name.** A status file whose PID was reused by an unrelated process is ignored.
+6. **"Running" means PID and executable name.** A status file whose PID was reused by an unrelated process is ignored. `run`, `cleanup` and the crash guard's cleanup also take an exclusive lock (`/var/run/usb-android-tethering.lock`), so none of them can remove another's interfaces.
 7. **Only IPv4 and ARP cross the bridge,** in both directions. Receive filters in userspace; transmit filters in the kernel.
 8. **The link goes up last.** `feth7070` is created *down* and brought up only after both data directions are wired and the network service exists. macOS starts DHCP the instant the link comes up, and a reply arriving before the receive path is attached would be lost. That would leave macOS on a self-assigned `169.254.x.x` address with a long retry backoff.
-9. **Link-local is not "online".** A `169.254/16` address means DHCP failed. Setup waits for a real address, and restarts DHCP by bouncing the link after 10 s (40 s budget). Supervision does the same if the address is later lost.
+9. **Link-local is not "online".** A `169.254/16` address means DHCP failed. Setup waits for a real address (asking every 100 ms at first, then every 500 ms) and restarts DHCP by bouncing the link after 10 s (40 s budget). Supervision does the same if the address is later lost, at intervals growing from 30 s to 5 minutes. A failed `scutil` query is not a lost address.
 10. **Never take a phone from a native driver.** NCM/ECM phones are left alone for a 4 s grace period after they appear, and are used only if macOS's driver hasn't claimed them (`kernel_driver_active`). Their interfaces are never detached. Only RNDIS, which no macOS driver implements, may detach an accidentally matched class driver. (A [stalled NCM phone](#protocol-notes-cdc-ncm-and-cdc-ecm) is switched to RNDIS over adb, not taken from the driver.)
 
 ## Supported protocols
@@ -140,7 +142,7 @@ In all cases the data interface is the one named by the CDC Union functional des
 |---|---|
 | Activation | Data interface to alt setting 0, configure, then the alt setting with the bulk endpoints (the CDC reset sequence) |
 | NCM parameters | `GET_NTB_PARAMETERS` (mandatory); `SET_NTB_INPUT_SIZE` to at most 16 KiB and `SET_ETHERNET_PACKET_FILTER` (best effort) |
-| NCM transmit | NTB16 with up to 32 datagrams (or the phone's `wNtbOutMaxDatagrams`), each placed at `offset % wNdpOutDivisor == wNdpOutPayloadRemainder`, and the NDP16 aligned to `wNdpOutAlignment` |
+| NCM transmit | NTB16 with up to 32 datagrams (or the phone's `wNtbOutMaxDatagrams`), each placed so that its *payload* (datagram offset + 14-byte Ethernet header) satisfies `offset % wNdpOutDivisor == wNdpOutPayloadRemainder`, and the NDP16 aligned to `wNdpOutAlignment` |
 | NCM receive | Follows the NDP chain (bounded, to defeat loops); `NCM1` datagrams have their 4-byte CRC stripped |
 | ECM | Raw frames. A frame ending on a max-packet boundary gets one pad byte instead of a zero-length packet, as Linux usbnet does. |
 
@@ -174,7 +176,7 @@ Publishing a service only in the dynamic store with `OverridePrimary` (the vpnc-
 
 ### Why macOS does DHCP
 
-When macOS's IPConfiguration agent owns the lease, renewals, network signatures, DNS and routes all behave exactly as on any wired network. The built-in DHCP client in `dhcp.rs` is used only as a fast readiness check before the interface is created.
+When macOS's IPConfiguration agent owns the lease, renewals, network signatures, DNS and routes all behave exactly as on any wired network. The built-in DHCP client in `dhcp.rs` is used only as a fast readiness check before the interface is created. It retransmits after 0.5, 1, 2 and then every 4 s, and gives up after about 24 s.
 
 ### Why asynchronous libusb
 
@@ -212,6 +214,6 @@ Configuration changes happen a handful of times per session, so the cost of a su
 | `net.rs` | Ethernet, IPv4 and UDP helpers |
 | `launchd.rs` | Daemon install, uninstall and safe reload |
 | `guard.rs` | Crash guard process |
-| `state.rs` | Status file (atomic, write-on-change) |
+| `state.rs` | Status file (atomic, write-on-change), instance lock |
 | `logging.rs` | Leveled logger, colour, file output, rotation |
 | `adb.rs` | Optional automatic tethering switch |
