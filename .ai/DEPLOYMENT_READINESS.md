@@ -1,14 +1,11 @@
-# Release readiness
+# Release readiness: 0.3.0
 
-**Not ready to tag.** The code passes its automated checks, but this release changes how phones are
-recovered and nothing in it has been tried on hardware.
+The owner asked for this release on 2026-12-23, knowing that it has not been tried on hardware.
 
 | Gate | State |
 |---|---|
 | Automated checks | See `VERIFICATION.md` |
-| Hardware test (steps in `NEXT_SESSION.md`) | Blocked: no Mac or phone here |
+| Hardware test (steps in `NEXT_SESSION.md`) | Not done: no Mac or phone here |
 | Before/after performance numbers | Not measured |
-| Version bump and dated changelog section | Not done; owner's decision |
-| Rollback | Check out the previous tag, build it, and run its `install` as root; no data format changed |
-
-Tagging publishes a release, so it needs the owner's approval.
+| Rollback | `UAT_VERSION=v0.2.1` with `install.sh`; no data format changed |
+| Homebrew tap | Updated by the release job only if the `TAP_TOKEN` secret is set, otherwise by hand (`docs/HOMEBREW.md`) |

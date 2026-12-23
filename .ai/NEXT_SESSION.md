@@ -14,7 +14,7 @@ issues #11/#12 addressed in code, docs and website corrected.
 4. The phone from #12, USB debugging on: should be reported as stalled after about 15 s, switched to
    `rndis`, and go online.
 5. `sudo … install`, reboot, plug in; then `sudo … uninstall --purge` leaves nothing behind.
-6. `scripts/bench.sh before` on v0.2.1 and `scripts/bench.sh after` on this branch; record both in
+6. `scripts/bench.sh before` on v0.2.1 and `scripts/bench.sh after` on v0.3.0; record both in
    `docs/PERFORMANCE.md`.
 
 If step 3 or 4 fails, save `ioreg -r -c IOUSBHostDevice -l -w 0` with the phone attached (remove

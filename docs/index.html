@@ -37,7 +37,7 @@
   "applicationCategory": "UtilitiesApplication",
   "applicationSubCategory": "Networking",
   "operatingSystem": "macOS",
-  "softwareVersion": "0.2.1",
+  "softwareVersion": "0.3.0",
   "license": "https://opensource.org/licenses/MIT",
   "isAccessibleForFree": true,
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -423,7 +423,7 @@
 <main id="top">
   <!-- ===================== Hero ===================== -->
   <div class="hero wrap">
-    <a class="pill" href="https://github.com/frosty-universe/usb-android-tethering/releases/latest"><b>v0.2.1</b> Free &amp; open source · Apple Silicon + Intel</a>
+    <a class="pill" href="https://github.com/frosty-universe/usb-android-tethering/releases/latest"><b>v0.3.0</b> Free &amp; open source · Apple Silicon + Intel</a>
     <h1>Android USB tethering, <span class="grad-text">native on your Mac.</span></h1>
     <p class="lead">
       Plug in your phone, turn on USB tethering, and you're online. <strong>usb-android-tethering</strong> is a free
@@ -480,18 +480,18 @@
 
     <figure class="terminal reveal" aria-label="Example terminal session">
       <div class="term-bar" aria-hidden="true"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span><span class="term-title">zsh — usb-android-tethering</span></div>
-<pre class="term-body mono" tabindex="0" aria-label="Example terminal output"><span class="t-p">~ ❯</span> <span class="t-c">brew install frosty-universe/usb-android-tethering/usb-android-tethering</span>
-<span class="t-ok">==&gt;</span> cargo install --locked <span class="t-m">(tagged source, this Mac's architecture)</span>
-<span class="t-p">~ ❯</span> <span class="t-c">sudo usb-android-tethering install</span>
-<span class="t-ok">==&gt;</span> Installing the background service…
-  <span class="t-ok">✔</span> Installed. Plug in your phone and turn on USB tethering.
+<pre class="term-body mono" tabindex="0" aria-label="Example terminal output"><span class="t-p">~ ❯</span> <span class="t-c">sudo usb-android-tethering install</span>
+<span class="t-m">…</span>
+<span class="t-m">2026-12-23 09:41:02.118</span> <span class="t-ok">INFO</span>  "USB Android Tethering" was added to System Settings → Network
 
 <span class="t-p">~ ❯</span> <span class="t-c">usb-android-tethering status</span>
-<span class="t-k">Background service:</span> installed, running
-<span class="t-k">Tether:            </span> <span class="t-ok">online</span> for 3s
+<span class="t-k">Background service:</span> installed, running (pid 4127)
+<span class="t-k">Tether:            </span> <span class="t-ok">online</span> for 12s (pid 4127)
 <span class="t-k">Interface:         </span> <span class="t-v">feth7070</span> <span class="t-m">(primary network)</span>
-<span class="t-k">Address:           </span> 192.168.211.47 via 192.168.211.44
-<span class="t-k">Phone:             </span> 04e8:6863 "SAMSUNG_Android" <span class="t-v">RNDIS</span>
+<span class="t-k">Address:           </span> 192.168.211.47 via 192.168.211.44  DNS 192.168.211.44
+<span class="t-k">Traffic:           </span> ↓ 18.4 MB  ↑ 1.2 MB
+<span class="t-k">Primary network:   </span> feth7070
+<span class="t-k">Phone:             </span> 04e8:6863 "SAMSUNG_Android" <span class="t-v">RNDIS</span> (bus 1 addr 4, ctrl if 0, data if 1)
 <span class="t-p">~ ❯</span> <span class="cursor" aria-hidden="true"></span></pre>
     </figure>
   </div>

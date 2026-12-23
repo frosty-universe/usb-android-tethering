@@ -6,7 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-Checked by unit tests and macOS CI. Nothing in this section has been tried on a phone yet.
+## [0.3.0] - 2026-12-23
+
+Checked by unit tests, fuzzing of every parser that reads phone data, and macOS CI. **This version has not been tried with a real phone yet.** If it misbehaves, please [report it](https://github.com/frosty-universe/usb-android-tethering/issues) and go back to v0.2.1.
+
+### Security
+
+- `install` copies only the program's contents into a new root-owned file. The old copy could keep the original file's owner and access list on macOS, which left a moment in which that user could change a program about to run as root.
+- `adb` is run from the exact path that was checked, and only from directories that other users cannot write to.
+- A hostile USB device can no longer send terminal control codes through its name, turn one NCM block into thousands of frames, or fill memory with queued DHCP replies.
+- The log file cannot be swapped for a link between the check and the open.
+- `serde` updated from 1.0.229, which its authors withdrew, to 1.0.230. `cargo audit` reports nothing.
 
 ### Fixed
 
@@ -22,7 +32,7 @@ Checked by unit tests and macOS CI. Nothing in this section has been tried on a 
 - `install` creates `/Library/PrivilegedHelperTools` when it is missing, refuses it if it is a symlink, and restores the previous service if the new one does not start.
 - Log rotation no longer follows symlinks, and output to a closed pipe no longer panics.
 - `install.sh` runs nothing if its download is cut short, and prints the full path of the installed command. `bench.sh` measures the daemon rather than its `sudo` wrapper.
-- Documentation corrected where it no longer matched the code.
+- Documentation, the website's example output and its preview image corrected where they no longer matched the program.
 
 ### Changed
 
@@ -104,7 +114,8 @@ First public release.
 - **Documentation:** README with a step-by-step guide, architecture, performance methodology, contributing guide, security policy.
 - **Continuous integration** on Apple Silicon and Intel runners and on the minimum supported Rust version (1.88).
 
-[Unreleased]: https://github.com/frosty-universe/usb-android-tethering/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/frosty-universe/usb-android-tethering/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/frosty-universe/usb-android-tethering/releases/tag/v0.3.0
 [0.2.1]: https://github.com/frosty-universe/usb-android-tethering/releases/tag/v0.2.1
 [0.2.0]: https://github.com/frosty-universe/usb-android-tethering/releases/tag/v0.2.0
 [0.1.0]: https://github.com/frosty-universe/usb-android-tethering/releases/tag/v0.1.0

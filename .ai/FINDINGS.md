@@ -13,6 +13,10 @@ All were found by reading the code; "fixed" means fixed and covered by the check
 | P1 | NCM alignment was applied to the wrong offset; odd values dropped full-size frames | `f9b6fec` |
 | P1 | `install` failed without `/Library/PrivilegedHelperTools`; a failed update could leave no service | `0398cae` |
 | P1 | Docs did not say that `brew upgrade` leaves the service on its old binary | `21a3c5e` |
+| P1 | `install` could copy the source file's owner and access list onto the root program (macOS clone) | "Harden against hostile USB devices" |
+| P1 | `adb` was checked at one path and run by another; writable parent directories were not checked | same |
+| P2 | USB device name printed with control codes; overlapping NCM datagrams multiplied; unbounded DHCP queue; log file link race | same |
+| P2 | `serde` 1.0.229 had been yanked | version 0.3.0 commit |
 | P2 | DHCP check waited 4 s before resending and restarted from scratch | `dd05c3d` |
 | P2 | Mutex and allocation per USB send; default thread priority | `bd42b64` `74d9279` |
 | P2 | Data in a timed-out USB transfer was dropped; a failing endpoint could spin | `bd42b64` |
