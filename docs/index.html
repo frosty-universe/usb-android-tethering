@@ -77,7 +77,7 @@
     {
       "@type": "Question",
       "name": "Is it safe and free?",
-      "acceptedAnswer": { "@type": "Answer", "text": "It is free and open source (MIT or Apache-2.0). It contains no kernel code and opens no network ports. Releases attach no prebuilt binary: Homebrew, or the install script if Rust is already installed, builds the tagged source. Uninstalling removes everything." }
+      "acceptedAnswer": { "@type": "Answer", "text": "It is free and open source (MIT or Apache-2.0). It contains no kernel code and opens no network ports. Releases attach no prebuilt binary: Homebrew, or the install script if Rust is already installed, builds the tagged source. Running uninstall --purge removes the service, installed binary and log." }
     }
   ]
 }
@@ -139,7 +139,6 @@
   :focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
   .install-inner, .terminal { --ring: #3ddc84; } /* always dark, in both themes */
   .term-body:focus-visible { outline-offset: -3px; }
-  .install code:focus-visible { -webkit-mask-image: none; mask-image: none; }
   /* Keep in-page targets clear of the sticky header. */
   #install-box { scroll-margin-top: 80px; }
   #install-brew { scroll-margin-top: 112px; }
@@ -154,7 +153,6 @@
       radial-gradient(40% 35% at 18% 12%, rgba(61, 220, 132, 0.20), transparent 70%),
       radial-gradient(35% 30% at 85% 8%, rgba(139, 92, 246, 0.22), transparent 70%),
       radial-gradient(40% 35% at 70% 75%, rgba(34, 211, 238, 0.12), transparent 70%);
-    filter: blur(10px);
   }
   .bg::after {
     content: ""; position: absolute; inset: 0;
@@ -175,7 +173,8 @@
     border-bottom: 1px solid var(--border);
   }
   .nav .wrap { display: flex; align-items: center; justify-content: space-between; height: 64px; gap: 16px; }
-  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; text-decoration: none; letter-spacing: -0.01em; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; text-decoration: none; letter-spacing: -0.01em; white-space: nowrap; }
+  @media (max-width: 360px) { .brand { font-size: 13.5px; gap: 8px; } .nav .wrap { gap: 8px; } .nav-links .gh { padding: 8px 10px; } }
   .logo { width: 30px; height: 30px; border-radius: 9px; background: var(--grad); display: grid; place-items: center; box-shadow: 0 6px 20px -6px rgba(61, 220, 132, 0.6); }
   .logo svg { width: 18px; height: 18px; }
   .nav-links { display: flex; align-items: center; gap: 6px; }
@@ -198,7 +197,7 @@
   }
   .grad-text { background: var(--grad-text); -webkit-background-clip: text; background-clip: text; color: transparent; }
   .lead { font-size: clamp(1.05rem, 1.9vw, 1.28rem); color: var(--muted); max-width: 680px; margin: 0 auto 34px; }
-  .lead strong { color: var(--text); font-weight: 600; }
+  .lead strong { color: var(--text); font-weight: 600; white-space: nowrap; }
 
   /* Install command */
   .install {
@@ -210,27 +209,26 @@
     display: flex; align-items: center; gap: 12px; min-width: 0; max-width: 100%; overflow: hidden; background: var(--term-bg); border-radius: 15px; padding: 10px 10px 10px 18px;
   }
   .install code {
-    flex: 1 1 auto; min-width: 0; color: #c9fbe0; font-size: 14.5px; white-space: nowrap; overflow-x: auto; text-align: left; scrollbar-width: none;
-    -webkit-mask-image: linear-gradient(90deg, #000 88%, transparent); mask-image: linear-gradient(90deg, #000 88%, transparent);
+    flex: 1 1 auto; min-width: 0; color: #c9fbe0; font-size: 14.5px; overflow-wrap: anywhere; text-align: left;
   }
-  .install code::-webkit-scrollbar { display: none; }
   .install .prompt { color: var(--green); user-select: none; margin-right: 8px; }
   .copy {
     flex: none; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 0; border-radius: 11px; white-space: nowrap;
-    font: 600 14px/1 inherit; font-family: inherit; cursor: pointer; color: var(--on-accent); background: var(--grad);
+    font: inherit; font-size: 14px; font-weight: 600; line-height: 1; cursor: pointer; color: var(--on-accent); background: var(--grad);
     transition: transform .15s ease, filter .15s ease;
   }
   .copy:hover { filter: brightness(1.08); }
   .copy:active { transform: scale(0.97); }
   .copy svg { width: 16px; height: 16px; }
-  .install-stack { display: grid; gap: 14px; width: min(760px, 100%); max-width: 100%; min-width: 0; margin: 0 auto; text-align: left; }
+  html:not(.js) .copy { display: none; }
+  .install-stack { display: grid; gap: 14px; width: min(880px, 100%); max-width: 100%; min-width: 0; margin: 0 auto; text-align: left; }
   .install-stack > div { min-width: 0; max-width: 100%; }
   .install-stack .install { max-width: 100%; margin: 0; }
   .install-kicker { margin: 0 0 8px 2px; color: var(--faint); font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
   .install-note { margin: 14px 0 0; color: var(--faint); font-size: 13.5px; }
   .table-prose th, .table-prose td { text-align: left; vertical-align: top; }
   .table-prose tbody th { white-space: nowrap; }
-  .section-lead.follow { margin-top: 22px; }
+  .section-lead.follow { margin: 22px auto 0; text-align: center; }
 
   .cta-row { display: flex; justify-content: center; flex-wrap: wrap; gap: 12px; margin-top: 30px; }
   .btn {
@@ -260,7 +258,7 @@
     .term-body { font-size: 11.5px; padding: 16px; }
     .term-title { display: none; }
     .install-inner { align-items: stretch; flex-direction: column; gap: 10px; padding: 12px; }
-    .install code { font-size: 12px; line-height: 1.5; white-space: normal; overflow-wrap: anywhere; overflow-x: visible; }
+    .install code { font-size: 12px; line-height: 1.5; }
     .copy { align-self: flex-end; padding-inline: 12px; }
     .copy svg { display: none; }
   }
@@ -277,10 +275,10 @@
   @media (max-width: 360px) { #compare-h .nowrap { font-size: .85em; } }
   .section-lead { color: var(--muted); font-size: 1.1rem; max-width: 640px; margin: 0 0 40px; }
   .center { text-align: center; } .center .section-lead { margin-inline: auto; }
+  .center > h2:last-child { margin-bottom: 32px; }
 
   .glass {
     background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
-    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
   }
 
   /* Problem → solution */
@@ -304,7 +302,6 @@
   .node b { display: block; font-size: 15px; }
   .node span { display: block; color: var(--faint); font-size: 13px; margin-top: 2px; }
   .link { height: 2px; background: linear-gradient(90deg, transparent, var(--green), transparent); opacity: .7; position: relative; }
-  .flow-row { display: contents; }
   @media (max-width: 820px) {
     .flow { grid-template-columns: 1fr; }
     .link { width: 2px; height: 26px; margin: 0 auto; background: linear-gradient(180deg, transparent, var(--green), transparent); }
@@ -318,10 +315,12 @@
   .feat .ic svg { width: 22px; height: 22px; color: var(--accent-text); }
   .feat h3 { margin: 0 0 8px; font-size: 1.12rem; letter-spacing: -0.01em; }
   .feat p { margin: 0; color: var(--muted); font-size: 15px; }
+  .feat p code { white-space: nowrap; }
   .span-3 { grid-column: span 3; } .span-2 { grid-column: span 2; } .span-4 { grid-column: span 4; }
   .feat.big { background: linear-gradient(160deg, rgba(61, 220, 132, 0.12), rgba(139, 92, 246, 0.08) 60%, transparent), var(--surface); }
   .kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin-top: 16px; font-size: 13.5px; }
   .kv dt { color: var(--faint); } .kv dd { margin: 0; font-family: ui-monospace, "SF Mono", Menlo, monospace; color: var(--text); }
+  @media (max-width: 420px) { .kv { grid-template-columns: 1fr; gap: 0; } .kv dd { margin-bottom: 8px; } }
   @media (max-width: 900px) { .span-3, .span-2, .span-4 { grid-column: span 6; } }
 
   /* Steps */
@@ -342,6 +341,7 @@
   .table-wrap { overflow-x: auto; border-radius: var(--radius); }
   table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 15px; min-width: 620px; }
   th, td { padding: 16px 18px; text-align: center; border-bottom: 1px solid var(--border); }
+  @media (max-width: 560px) { th, td { padding: 12px 10px; font-size: 14px; } }
   thead th { font-size: 14px; color: var(--muted); font-weight: 600; }
   tbody th { text-align: left; font-weight: 500; color: var(--text); }
   tr:last-child th, tr:last-child td { border-bottom: 0; }
@@ -393,7 +393,6 @@
   @media screen and (prefers-reduced-motion: no-preference) {
     .js .reveal { opacity: 0; transform: translateY(18px); transition: opacity .7s ease, transform .7s ease; }
     .js .reveal.in { opacity: 1; transform: none; }
-    .btn, .feat, .copy { will-change: transform; }
   }
 </style>
 <script>document.documentElement.classList.add("js");</script>
@@ -436,7 +435,7 @@
         <p class="install-kicker">Recommended: Homebrew</p>
         <div class="install" id="install-brew" role="group" aria-label="Recommended Homebrew installation">
           <div class="install-inner">
-            <code id="brew-cmd" tabindex="0"><span class="prompt" aria-hidden="true">$</span>brew install frosty-universe/usb-android-tethering/usb-android-tethering &amp;&amp; sudo usb-android-tethering install</code>
+            <code id="brew-cmd"><span class="prompt" aria-hidden="true">$</span>brew install frosty-universe/usb-android-tethering/usb-android-tethering &amp;&amp; sudo usb-android-tethering install</code>
             <button class="copy" type="button" data-copy="brew-cmd" aria-label="Copy Homebrew install command">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
               <span>Copy</span>
@@ -448,7 +447,7 @@
         <p class="install-kicker">Script, if Rust 1.88+ is installed</p>
         <div class="install">
           <div class="install-inner">
-            <code id="install-cmd" tabindex="0"><span class="prompt" aria-hidden="true">$</span>curl -fsSL https://raw.githubusercontent.com/frosty-universe/usb-android-tethering/main/install.sh | sh</code>
+            <code id="install-cmd"><span class="prompt" aria-hidden="true">$</span>curl -fsSL https://raw.githubusercontent.com/frosty-universe/usb-android-tethering/main/install.sh | sh</code>
             <button class="copy" type="button" data-copy="install-cmd" aria-label="Copy source install command">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
               <span>Copy</span>
@@ -554,7 +553,7 @@
       </article>
       <article class="glass feat span-2">
         <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg></div>
-        <h3>Every Android phone</h3>
+        <h3>RNDIS, NCM and ECM phones</h3>
         <p>RNDIS (Samsung, Xiaomi, OnePlus, Motorola…) plus CDC-NCM/ECM (Pixel 6+) when macOS doesn't claim the phone.</p>
       </article>
       <article class="glass feat span-2">
@@ -565,12 +564,12 @@
       <article class="glass feat span-2">
         <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg></div>
         <h3>Featherweight</h3>
-        <p>Async USB I/O, kernel packet filter, about 7 MB of memory, and 0 % CPU when idle.</p>
+        <p>Async USB I/O, kernel packet filter, about 7 MB of memory, and no polling when idle.</p>
       </article>
       <article class="glass feat span-3">
         <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div>
         <h3>Safe by design</h3>
-        <p>No kernel code and no security changes. Install builds the tagged source, and uninstall removes every trace.</p>
+        <p>No kernel code and no security changes. Install builds the tagged source, and <code>uninstall --purge</code> removes every trace.</p>
       </article>
       <article class="glass feat span-3">
         <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 17l6-6-6-6M12 19h8"/></svg></div>
@@ -658,7 +657,7 @@
       <details class="glass"><summary>Does Android USB tethering work with a VPN on Mac?</summary>
         <p>Yes. usb-android-tethering presents the phone as a genuine Ethernet adapter, which macOS's Network framework reports as wired Ethernet, so VPN apps run over it like over any wired network. Tunnel-based tools create utun interfaces that VPN apps often ignore.</p></details>
       <details class="glass"><summary>Is it safe and free?</summary>
-        <p>It is free and open source (MIT or Apache-2.0). It contains no kernel code and opens no network ports. Releases attach no prebuilt binary: Homebrew, or the install script if Rust is already installed, builds the tagged source. Uninstalling removes everything.</p></details>
+        <p>It is free and open source (MIT or Apache-2.0). It contains no kernel code and opens no network ports. Releases attach no prebuilt binary: Homebrew, or the install script if Rust is already installed, builds the tagged source. Running uninstall --purge removes the service, installed binary and log.</p></details>
     </div>
   </section>
 
@@ -719,7 +718,7 @@
   if (window.matchMedia("(prefers-reduced-motion: no-preference)").matches && "IntersectionObserver" in window) {
     var io = new IntersectionObserver(function (entries) {
       entries.forEach(function (e) { if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } });
-    }, { threshold: 0.12 });
+    }, { rootMargin: "0px 0px -40px 0px" });
     document.querySelectorAll(".reveal").forEach(function (el) { io.observe(el); });
   } else {
     document.querySelectorAll(".reveal").forEach(function (el) { el.classList.add("in"); });
