@@ -279,7 +279,13 @@ fn join_addrs(v: &[std::net::Ipv4Addr]) -> String {
         .join(", ")
 }
 
-fn session(found: &usbnet::Found, opts: &Options, policy: &mut AdbPolicy) -> Result<()> {
+/// Once both data paths are down, sets `mark` so that later USB changes cut the retry pause short.
+fn session(
+    found: &usbnet::Found,
+    opts: &Options,
+    policy: &mut AdbPolicy,
+    mark: &mut u64,
+) -> Result<()> {
     let dev = usbnet::Device::open(found)?;
     let mac = dev.mac;
     info!(
@@ -509,6 +515,9 @@ fn session(found: &usbnet::Found, opts: &Options, policy: &mut AdbPolicy) -> Res
         let _ = t.join();
     }
     drop(rx);
+    // Not earlier: our own `kill` calls bump the counter. Not later: the phone may re-enumerate
+    // while the service and interfaces are being removed.
+    *mark = usbio::change_count();
     if (service_created || (!launchd::is_installed() && netservice::exists().unwrap_or(true)))
         && let Err(e) = netservice::remove()
     {
@@ -740,6 +749,14 @@ fn retry_delay(failures: u32) -> Duration {
     Duration::from_secs((2u64 << failures.saturating_sub(1).min(5)).min(60))
 }
 
+/// Waits out `delay`, unless the USB change count has moved past `mark` or a stop was requested,
+/// possibly before `mark` was taken.
+fn pause(stop: &AtomicBool, mut mark: u64, delay: Duration) {
+    if !stop.load(Ordering::Relaxed) {
+        usbio::wait_for_change(&mut mark, delay);
+    }
+}
+
 /// Main loop: wait for a phone, run a session, repeat. Returns true on success.
 pub fn run(opts: &Options) -> bool {
     if !opts.probe && cleanup_leftovers() {
@@ -771,10 +788,11 @@ pub fn run(opts: &Options) -> bool {
     // A probe only succeeds by running a session, not by being interrupted while waiting.
     let mut ok = !opts.probe;
     let mut failures = 0u32;
-    if !opts.probe {
-        state::write(state::Phase::Waiting, None, None, None, None);
-    }
     while !STOP.load(Ordering::Relaxed) {
+        // Every pass, so a status file removed while waiting comes back; unchanged, it costs a stat.
+        if !opts.probe {
+            state::write(state::Phase::Waiting, None, None, None, None);
+        }
         let listed = usbnet::find_all();
         if listed.is_ok() {
             last_usb_error = None;
@@ -824,7 +842,8 @@ pub fn run(opts: &Options) -> bool {
         last_hints.clear();
         announced_wait = false;
         info!("found phone {}", found.describe());
-        let r = session(&found, opts, &mut adb_policy);
+        let mut mark = usbio::change_count();
+        let r = session(&found, opts, &mut adb_policy, &mut mark);
         if !opts.probe {
             state::write(state::Phase::Waiting, None, None, None, None);
         }
@@ -855,8 +874,7 @@ pub fn run(opts: &Options) -> bool {
                 delay.as_secs()
             );
         }
-        seen = usbio::change_count();
-        usbio::wait_for_change(&mut seen, delay);
+        pause(&STOP, mark, delay);
     }
     state::clear(); // pid-guarded: never removes another instance's status
     ok
@@ -1154,6 +1172,13 @@ mod tests {
         assert_eq!(address_poll(secs(0)), Duration::from_millis(100));
         assert_eq!(address_poll(secs(3)), Duration::from_millis(250));
         assert_eq!(address_poll(secs(30)), Duration::from_millis(500));
+    }
+
+    #[test]
+    fn a_stop_requested_before_the_retry_pause_skips_it() {
+        let started = Instant::now();
+        pause(&AtomicBool::new(true), usbio::change_count(), secs(5));
+        assert!(started.elapsed() < secs(1));
     }
 
     #[test]
