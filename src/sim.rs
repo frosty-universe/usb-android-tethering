@@ -1,9 +1,11 @@
 //! A simulated phone for tests: the device side of the tethering protocols, in memory.
 //! It reads and writes the wire formats from the specs, never through our own parsers.
 
+use crate::dhcp::{Client, Lease, Step};
 use crate::ncm::Params;
 use crate::net::{self, BROADCAST, ETH_HDR, ETHERTYPE_IPV4};
 use crate::rndis::{HOST_MAX_TRANSFER, TxLimits};
+use crate::tether;
 use crate::usbnet::Framing;
 use std::net::Ipv4Addr;
 use std::time::Duration;
@@ -363,17 +365,24 @@ impl Phone {
     }
 }
 
-/// Packs as `tether::send_batch` does and hands each transfer to the phone.
+/// Sends as the transmit thread does and hands each transfer to the phone.
 fn host_send(framing: &Framing, frames: &[Vec<u8>], phone: &mut Phone) -> Vec<Vec<u8>> {
-    let mut buf = vec![0xEE; framing.tx_buf_len()]; // stale bytes must not leak into padding
+    let mut end = 0;
+    let ranges: Vec<_> = frames
+        .iter()
+        .map(|f| {
+            end += f.len();
+            end - f.len()..end
+        })
+        .collect();
     let mut got = Vec::new();
-    let mut i = 0;
-    while i < frames.len() {
-        let (len, used) = framing.pack_with(frames.len() - i, |k| &frames[i + k], &mut buf);
-        assert!(len > 0 && used > 0, "frame {i} dropped");
-        got.extend(phone.unpack(&buf[..len]));
-        i += used;
-    }
+    let sent = tether::send_batch(framing, &frames.concat(), &ranges, |fill| {
+        let mut out = vec![0xEE; framing.tx_buf_len()]; // stale bytes must not leak into padding
+        let len = fill(&mut out);
+        got.extend(phone.unpack(&out[..len]));
+        Ok(())
+    });
+    assert_eq!(sent.unwrap().0, frames.len() as u64, "frames dropped");
     got
 }
 
@@ -479,22 +488,10 @@ fn ecm_drops_the_pad_byte_behind_an_ipv4_packet() {
     assert_eq!(host_receive(&phone.host(), &[wire]), [f]);
 }
 
-/// Stands in for `dhcp::Client`, which is private: DISCOVER, then REQUEST, over our helpers.
-fn dhcp_message(kind: u8, xid: u32) -> Vec<u8> {
-    let mut m = vec![0u8; 240];
-    m[0..3].copy_from_slice(&[1, 1, 6]);
-    m[4..8].copy_from_slice(&xid.to_be_bytes());
-    m[28..34].copy_from_slice(&MAC);
-    m[236..240].copy_from_slice(&MAGIC);
-    m.extend_from_slice(&[53, 1, kind, 255]);
-    m
-}
-
-/// Sends one DHCP message through `phone` and returns the datagrams `tether::Link` would queue.
-fn dhcp_exchange(phone: &mut Phone, kind: u8) -> Vec<(Duration, Vec<u8>)> {
+/// Sends one of the client's messages through `phone` and returns what `tether::Link` queues.
+fn dhcp_exchange(phone: &mut Phone, msg: &[u8]) -> Vec<(Duration, Vec<u8>)> {
     let framing = phone.host();
-    let msg = dhcp_message(kind, 7);
-    let ip = net::udp_ipv4(Ipv4Addr::UNSPECIFIED, Ipv4Addr::BROADCAST, 68, 67, &msg);
+    let ip = net::udp_ipv4(Ipv4Addr::UNSPECIFIED, Ipv4Addr::BROADCAST, 68, 67, msg);
     let frame = net::eth_frame(BROADCAST, MAC, ETHERTYPE_IPV4, &ip);
     let mut replies = Vec::new();
     for f in host_send(&framing, &[frame], phone) {
@@ -527,19 +524,45 @@ fn dhcp_reaches_the_phone_and_back_over_every_framing() {
     for wire in [rndis, ncm, Wire::Ecm] {
         let mut phone = Phone::new(wire, 512, 3);
         phone.dhcp = DhcpFaults {
-            lose: 1,
-            delay: Duration::from_secs(1),
+            lose: 2,
+            delay: Duration::from_millis(1200),
             duplicate_offer: true,
             nak: 1,
         };
-        let kinds = |r: &[(Duration, Vec<u8>)]| r.iter().map(|(_, d)| d[242]).collect::<Vec<_>>();
-        assert!(dhcp_exchange(&mut phone, 1).is_empty(), "lost");
-        let offers = dhcp_exchange(&mut phone, 1);
-        assert_eq!(kinds(&offers), [2, 2]);
-        assert_eq!(offers[0].0, Duration::from_secs(1));
-        assert_eq!(offers[0].1[4..8], 7u32.to_be_bytes());
-        assert_eq!(offers[0].1[16..20], LEASED);
-        assert_eq!(kinds(&dhcp_exchange(&mut phone, 3)), [6]);
-        assert_eq!(kinds(&dhcp_exchange(&mut phone, 3)), [5]);
+        let lease = acquire(&mut phone);
+        assert_eq!(lease.ip, Ipv4Addr::from(LEASED));
+        assert_eq!(lease.router, Ipv4Addr::from(PHONE_IP));
+        assert_eq!(
+            (lease.mask.octets(), lease.mtu),
+            ([255, 255, 255, 0], Some(1400))
+        );
+        assert_eq!(phone.dhcp.nak, 0, "the NAK was never provoked");
     }
+}
+
+/// `dhcp::acquire` on virtual time, so that waiting costs nothing.
+fn acquire(phone: &mut Phone) -> Lease {
+    let mut client = Client::new(MAC, 7);
+    let mut now = Duration::ZERO;
+    let mut pending: Vec<(Duration, Vec<u8>)> = Vec::new();
+    while let Some((msg, timeout)) = client.transmit(now) {
+        let replies = dhcp_exchange(phone, &msg);
+        pending.extend(replies.into_iter().map(|(late, d)| (now + late, d)));
+        pending.sort_by_key(|p| p.0);
+        let deadline = now + timeout;
+        let mut send_now = false;
+        while !send_now && pending.first().is_some_and(|p| p.0 <= deadline) {
+            let (at, d) = pending.remove(0);
+            now = at;
+            match client.receive(&d) {
+                Step::Wait => {}
+                Step::SendNow => send_now = true,
+                Step::Done(lease) => return lease.unwrap(),
+            }
+        }
+        if !send_now {
+            now = deadline;
+        }
+    }
+    panic!("no lease");
 }

@@ -101,10 +101,16 @@ impl Found {
     }
 }
 
-/// A name the device chose, safe to print: control characters could drive the terminal.
+/// A name the device chose, safe to print: it must not drive the terminal or reorder the line.
 fn printable(name: &str) -> String {
     name.chars()
-        .map(|c| if c.is_control() { '?' } else { c })
+        .map(|c| {
+            if c == '\t' || crate::logging::is_hostile(c) {
+                '?'
+            } else {
+                c
+            }
+        })
         .collect()
 }
 
@@ -1340,5 +1346,10 @@ mod tests {
     fn device_names_cannot_drive_the_terminal() {
         assert_eq!(printable("Pixel 9"), "Pixel 9");
         assert_eq!(printable("a\x1b]0;x\x07\r\nb"), "a?]0;x???b");
+        assert_eq!(
+            printable("a\u{202e}b\tc"),
+            "a?b?c",
+            "no reordering, one field"
+        );
     }
 }

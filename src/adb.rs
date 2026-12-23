@@ -349,7 +349,7 @@ impl Notes {
 
 static NOTES: Mutex<Notes> = Mutex::new(Notes(Vec::new()));
 
-/// Phone and adb text on one short line, without terminal control characters.
+/// Phone and adb text on one short line, without characters that could drive a terminal.
 fn one_line(text: &str) -> String {
     text.lines()
         .map(str::trim)
@@ -357,7 +357,7 @@ fn one_line(text: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
         .chars()
-        .filter(|c| !c.is_control())
+        .filter(|c| *c != '\t' && !crate::logging::is_hostile(*c))
         .take(200)
         .collect()
 }

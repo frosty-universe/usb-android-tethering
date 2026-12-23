@@ -204,11 +204,11 @@ fn nic_loop(link: &Arc<Link>, nic: &feth::Feth) -> Result<()> {
     Ok(())
 }
 
-type Fill<'a> = dyn FnMut(&mut [u8]) -> usize + 'a;
+pub(crate) type Fill<'a> = dyn FnMut(&mut [u8]) -> usize + 'a;
 
 /// Packs the frames into as many transfers as needed. Returns the (packets, bytes) handed to
 /// `send`, leaving out frames the packer had to drop.
-fn send_batch(
+pub(crate) fn send_batch(
     framing: &usbnet::Framing,
     buf: &[u8],
     ranges: &[Range<usize>],

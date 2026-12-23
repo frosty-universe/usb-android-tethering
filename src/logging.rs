@@ -26,7 +26,7 @@ struct Logger {
 }
 
 /// Characters that drive a terminal, break a line or reorder the text around them.
-fn is_hostile(c: char) -> bool {
+pub fn is_hostile(c: char) -> bool {
     (c.is_control() && c != '\t')
         || matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }

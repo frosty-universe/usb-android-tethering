@@ -150,14 +150,14 @@ struct Offer {
 }
 
 /// What to do after a datagram from the phone.
-enum Step {
+pub(crate) enum Step {
     Wait,
     SendNow,
     Done(Result<Lease>),
 }
 
 /// The DISCOVER → OFFER → REQUEST → ACK exchange, free of I/O.
-struct Client {
+pub(crate) struct Client {
     mac: [u8; 6],
     /// Kept across retransmissions so a slow reply still counts; changed on every restart so a
     /// late ACK or NAK can't answer a newer REQUEST.
@@ -168,7 +168,7 @@ struct Client {
 }
 
 impl Client {
-    fn new(mac: [u8; 6], xid: u32) -> Self {
+    pub(crate) fn new(mac: [u8; 6], xid: u32) -> Self {
         Client {
             mac,
             xid,
@@ -183,7 +183,7 @@ impl Client {
     }
 
     /// The next message to broadcast and how long to wait for its answer; `None` gives up.
-    fn transmit(&mut self, elapsed: Duration) -> Option<(Vec<u8>, Duration)> {
+    pub(crate) fn transmit(&mut self, elapsed: Duration) -> Option<(Vec<u8>, Duration)> {
         if self.offer.is_some() && self.sends >= REQUEST_SENDS {
             self.restart();
             self.sends = 0;
@@ -205,7 +205,7 @@ impl Client {
         Some((msg, timeout))
     }
 
-    fn receive(&mut self, p: &[u8]) -> Step {
+    pub(crate) fn receive(&mut self, p: &[u8]) -> Step {
         let Some(r) = parse(p, self.xid) else {
             return Step::Wait;
         };
