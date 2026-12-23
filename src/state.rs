@@ -387,6 +387,24 @@ mod tests {
     }
 
     #[test]
+    fn a_child_process_does_not_keep_the_lock() {
+        // scutil, adb and the guard can outlive us; an inherited descriptor would stay locked.
+        let path = std::env::temp_dir().join(format!("uat-lock-child-{}", std::process::id()));
+        let held = lock_at(&path, Duration::ZERO).unwrap().expect("free lock");
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg("10")
+            .spawn()
+            .expect("spawn /bin/sleep");
+        drop(held);
+        // The wait covers children that other tests have forked but not yet exec'ed.
+        let again = lock_at(&path, Duration::from_secs(2)).unwrap();
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = std::fs::remove_file(&path);
+        assert!(again.is_some(), "the child inherited the lock");
+    }
+
+    #[test]
     fn only_a_numeric_pid_of_a_live_tether_counts() {
         for doc in [
             json!({}),
