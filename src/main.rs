@@ -2,8 +2,9 @@
 //!
 //! The phone's RNDIS function is driven over libusb and presented to macOS as an ordinary
 //! Ethernet interface (a `feth` pair) with its own network service, "USB Android Tethering",
-//! so macOS, apps and VPN clients treat it like a wired network. The interface and service
-//! exist only while the tether runs; a crash guard removes them if the process dies.
+//! so macOS, apps and VPN clients treat it like a wired network. A foreground
+//! run removes both on exit; the installed background service keeps its network service, like
+//! a USB Ethernet adapter's. A crash guard cleans up if the process dies.
 
 mod adb;
 mod dhcp;
@@ -27,6 +28,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 #[derive(Parser)]
 #[command(
@@ -205,6 +207,19 @@ fn cmd_run(a: &RunArgs) -> bool {
         error!("already running (pid {}){service}", v["pid"]);
         return false;
     }
+    // Two starts at the same moment both pass the check above. The wait covers the crash guard
+    // of a previous instance still cleaning up.
+    let _lock = match state::lock(Duration::from_secs(10)) {
+        Ok(Some(l)) => l,
+        Ok(None) => {
+            error!("another instance is starting or cleaning up; try again in a moment");
+            return false;
+        }
+        Err(e) => {
+            error!("cannot take the instance lock: {e}");
+            return false;
+        }
+    };
     install_signal_handler();
     guard::spawn();
     let opts = tether::Options {
@@ -340,9 +355,18 @@ fn cmd_status(as_json: bool) -> bool {
         return false;
     }
     if devices.is_empty() {
-        say!("Phone:              no phone with USB tethering on");
-        for h in usbnet::hints() {
-            say!("                    {}", h.describe());
+        let hints = usbnet::hints();
+        let native = |h: &usbnet::Hint| matches!(h, usbnet::Hint::Native { .. });
+        if hints.iter().any(native) && st.as_ref().is_some_and(|v| v["phase"] == "online") {
+            // This process cannot tell which driver has an NCM/ECM phone; the tether can.
+            say!("Phone:              in use by the running tether");
+        } else {
+            if !hints.iter().any(native) {
+                say!("Phone:              no phone with USB tethering on");
+            }
+            for h in &hints {
+                say!("                    {}", h.describe());
+            }
         }
     } else {
         devices.iter().for_each(|d| say!("Phone:              {d}"));
@@ -458,6 +482,17 @@ fn cmd_cleanup() -> bool {
         );
         return false;
     }
+    let _lock = match state::lock(Duration::ZERO) {
+        Ok(Some(l)) => l,
+        Ok(None) => {
+            error!("a tether is starting or stopping; try again in a moment");
+            return false;
+        }
+        Err(e) => {
+            error!("cannot take the instance lock: {e}");
+            return false;
+        }
+    };
     if tether::cleanup_leftovers() {
         info!("removed the leftover network service and interfaces");
     } else {

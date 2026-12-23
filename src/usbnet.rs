@@ -617,7 +617,6 @@ pub struct Device {
     /// Host-side MAC address to use (what the phone sends to).
     pub mac: [u8; 6],
     /// USB serial number (empty if the phone reports none); adb uses the same one.
-    #[allow(dead_code)] // contract placeholder
     pub serial: String,
     /// Buffer for the synchronous send path (setup traffic before the async pool exists).
     tx: Mutex<Vec<u8>>,

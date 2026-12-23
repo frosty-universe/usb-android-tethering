@@ -384,8 +384,8 @@ pub fn remove() -> Result<bool> {
     )
 }
 
-fn store_get(key: &str) -> String {
-    scutil(&[], &format!("show {key}\n"), STORE_TIMEOUT).unwrap_or_default()
+fn store_get(key: &str) -> Result<String> {
+    scutil(&[], &format!("show {key}\n"), STORE_TIMEOUT)
 }
 
 /// First IPv4 address under `key` in a `d.show` dump: either a scalar (`Router : 1.2.3.4`)
@@ -460,17 +460,19 @@ fn parse_info(text: &str) -> Option<Info> {
 }
 
 /// Address macOS configured on the service, once DHCP has completed (`None` while there is
-/// no address or only a self-assigned link-local one).
-pub fn info() -> Option<Info> {
+/// no address or only a self-assigned link-local one). An `Err` means scutil could not say,
+/// which is no reason to restart DHCP on a link that may be fine.
+pub fn info() -> Result<Option<Info>> {
     // One scutil run for both keys: this is polled while the link comes up.
-    parse_info(&store_get(&format!(
+    Ok(parse_info(&store_get(&format!(
         "State:/Network/Service/{SERVICE_ID}/IPv4\nshow State:/Network/Service/{SERVICE_ID}/DNS"
-    )))
+    ))?))
 }
 
 /// Current primary interface according to configd (what VPN clients follow).
 pub fn primary_interface() -> Option<String> {
     store_get("State:/Network/Global/IPv4")
+        .ok()?
         .lines()
         .find_map(|l| {
             l.trim()

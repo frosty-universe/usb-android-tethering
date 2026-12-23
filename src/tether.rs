@@ -372,7 +372,7 @@ fn session(found: &usbnet::Found, opts: &Options, policy: &mut AdbPolicy) -> Res
         let mut last_kick = started;
         let mut seen = usbio::change_count();
         let info = loop {
-            if let Some(i) = netservice::info() {
+            if let Ok(Some(i)) = netservice::info() {
                 break i;
             }
             anyhow::ensure!(link.is_alive(), "phone disconnected during setup");
@@ -451,7 +451,13 @@ fn session(found: &usbnet::Found, opts: &Options, policy: &mut AdbPolicy) -> Res
             }
             // While the address is missing, look every tick so recovery shows promptly.
             if full || info.is_none() {
-                info = netservice::info();
+                match netservice::info() {
+                    Ok(now) => info = now,
+                    Err(e) => {
+                        debug!("could not read the address: {e:#}");
+                        continue;
+                    }
+                }
                 if info.is_some() {
                     kicks = Kicks::default();
                 } else if !recreated && kicks.due(Instant::now()) {
