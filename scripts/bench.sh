@@ -8,47 +8,60 @@
 # Requirements: a connected, online tether (`usb-android-tethering status` says "online").
 # No root needed.
 #
-# Methodology: CPU time comes from `ps`; bytes carried come from the tether's own counters
+# Methodology: the daemon's PID comes from the status file; CPU time from `ps`; bytes carried come from the tether's own counters
 # (`status --json`, rx+tx). Both are sampled right after the status file refreshes, so they
 # cover the same interval, and background traffic (other apps, VPN) is counted on both
 # sides instead of skewing the ratio. Throughput depends on the mobile network, so compare
 # "CPU per MB carried" between builds rather than raw speed.
 set -euo pipefail
+zmodload zsh/datetime   # EPOCHREALTIME: `date +%N` is not available on every macOS
+export LC_ALL=C         # a comma decimal separator would break the arithmetic
 
 label=${1:-bench}
 bytes=${2:-30000000}
 status_file=/var/run/usb-android-tethering.json
 
-pid=$(pgrep -fl usb-android-tethering | grep -v -- '__guard' | awk 'NR==1{print $1}') || pid=""
-if [[ -z "$pid" || ! -r "$status_file" ]]; then
+command -v python3 >/dev/null || { print -u2 "python3 is required"; exit 1; }
+# The status file names the daemon; matching process names could pick its `sudo` wrapper.
+pid=$(python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); print(s["pid"] if s["phase"]=="online" else "")' \
+  "$status_file" 2>/dev/null) || pid=""
+# `ps`, not `kill -0`, which fails on a root process. The name check catches a reused PID.
+comm=""
+if [[ -n "$pid" ]]; then comm=$(ps -o comm= -p "$pid") || comm=""; fi
+if [[ "${comm:t}" != usb-android-tether* ]]; then
   print -u2 "no online usb-android-tethering instance found"
   exit 1
 fi
 
 cpu_seconds() {
-  ps -o time= -p "$pid" | awk -F: '{ s = $NF; if (NF > 1) s += 60 * $(NF-1); if (NF > 2) s += 3600 * $(NF-2); print s }'
+  # [[dd-]hh:]mm:ss, with a fraction on macOS
+  ps -o time= -p "$pid" |
+    awk -F'[-:]' '{ s = $NF; if (NF > 1) s += 60 * $(NF-1); if (NF > 2) s += 3600 * $(NF-2); if (NF > 3) s += 86400 * $(NF-3); print s }'
 }
 carried_bytes() {
   python3 -c 'import json,sys; t=json.load(open(sys.argv[1]))["traffic"]; print(t["rx_bytes"]+t["tx_bytes"])' "$status_file"
 }
 # Wait for the next status refresh (at most every 5 s), then sample CPU and counters together.
 sample() {
-  local m0; m0=$(stat -f %m "$status_file")
+  local m0 c b; m0=$(stat -f %m "$status_file")
   for _ in {1..70}; do [[ $(stat -f %m "$status_file") != "$m0" ]] && break; sleep 0.1; done
-  print "$(cpu_seconds) $(carried_bytes) $(date +%s.%N)"
+  c=$(cpu_seconds) && b=$(carried_bytes) || { print -u2 "the tether stopped or went offline"; return 1 }
+  print "$c $b $EPOCHREALTIME"
 }
 
 print "== $label (pid $pid)"
 top -l 2 -s 10 -pid "$pid" -stats pid,cpu,idlew | tail -1 |
   awk '{ printf "background (10 s): cpu %s%%  idle wakeups %s\n", $2, $3 }'
 
-read c0 b0 t0 <<< "$(sample)"
+s0=$(sample) || exit 1
+read c0 b0 t0 <<< "$s0"
 if ! curl -sS -m 180 -o /dev/null -w 'download:          %{size_download} B at %{speed_download} B/s\n' \
   "https://speed.cloudflare.com/__down?bytes=${bytes}"; then
   print -u2 "test download failed; check connectivity and re-run"
   exit 1
 fi
-read c1 b1 t1 <<< "$(sample)"
+s1=$(sample) || exit 1
+read c1 b1 t1 <<< "$s1"
 
 awk -v c="$((c1 - c0))" -v b="$((b1 - b0))" -v w="$((t1 - t0))" 'BEGIN {
   printf "carried:           %.1f MB in %.1f s (%.1f MB/s)\n", b / 1e6, w, b / 1e6 / w

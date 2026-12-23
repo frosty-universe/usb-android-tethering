@@ -18,6 +18,11 @@ stamp="$root/.claude-antislop.sha256"
 begin="<!-- BEGIN antislop (managed by scripts/merge-claude-md.sh) -->"
 end="<!-- END antislop -->"
 
+case "${1:-}" in
+  ""|--check) ;;
+  *) echo "usage: merge-claude-md.sh [--check]" >&2; exit 2 ;;
+esac
+
 [ -f "$target" ] || { echo "CLAUDE.md not found at $target" >&2; exit 1; }
 [ -f "$source" ] || { echo "block source not found at $source" >&2; exit 1; }
 
@@ -26,7 +31,6 @@ block_hash() {
   awk -v b="$begin" -v e="$end" '$0 == b { on = 1; next } $0 == e { exit } on { print }' "$target" \
     | norm | shasum -a 256 | cut -d' ' -f1
 }
-new_hash()   { shasum -a 256 "$source" | cut -d' ' -f1; }
 # The managed block is exactly the source file between the markers.
 body_hash()  { norm < "$source" | shasum -a 256 | cut -d' ' -f1; }
 
@@ -55,7 +59,7 @@ fi
 
 if [ "$current" != "$recorded" ]; then
   echo "CLAUDE.md anti-slop block has local edits (hash $current != recorded $recorded)."
-  echo "Leaving it untouched. To take the new version, delete the block between the markers and re-run."
+  echo "Leaving it untouched. To take the new version, delete the block, both markers included, and re-run."
   exit 0
 fi
 
@@ -65,13 +69,15 @@ if [ "$current" = "$fresh" ]; then
 fi
 
 tmp=$(mktemp)
-trap 'rm -f "$tmp"' EXIT INT TERM
+trap 'rm -f "$tmp"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 awk -v b="$begin" -v e="$end" -v src="$source" '
   $0 == b { print; while ((getline line < src) > 0) print line; skip = 1; next }
   $0 == e { skip = 0 }
   !skip { print }
 ' "$target" > "$tmp"
-mv "$tmp" "$target"
-trap - EXIT INT TERM
+# Write through the existing file: mv from mktemp would leave it 0600 and replace a symlink.
+cat "$tmp" > "$target"
 block_hash > "$stamp"
 echo "updated the anti-slop block and recorded its hash"
