@@ -19,10 +19,10 @@ const BUDGET: Duration = Duration::from_secs(24);
 /// REQUESTs sent for one offer before going back to DISCOVER (RFC 2131 §4.4.1).
 const REQUEST_SENDS: u32 = 4;
 
-/// Wait after the `n`th send (from 0). Short at first: a phone that has only just switched
-/// tethering on often misses the first DISCOVER.
+/// Wait after the `n`th send (from 0). Short: a phone that has only just switched tethering on
+/// often misses the first DISCOVER, and on a cable to one phone nobody else pays for a retry.
 fn retry_timeout(n: u32) -> Duration {
-    Duration::from_millis(500 << n.min(3))
+    Duration::from_millis(500 << n.min(1))
 }
 
 #[derive(Clone, Debug)]
