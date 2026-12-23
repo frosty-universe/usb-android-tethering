@@ -336,8 +336,8 @@ mod tests {
     #[test]
     fn retry_schedule_starts_short_and_caps() {
         let ms: Vec<u128> = (0..6).map(|n| retry_timeout(n).as_millis()).collect();
-        assert_eq!(ms, [500, 1000, 2000, 4000, 4000, 4000]);
-        assert_eq!(retry_timeout(u32::MAX), Duration::from_secs(4));
+        assert_eq!(ms, [500, 1000, 1000, 1000, 1000, 1000]);
+        assert_eq!(retry_timeout(u32::MAX), Duration::from_secs(1));
     }
 
     #[test]

@@ -284,7 +284,7 @@ fn session(
     found: &usbnet::Found,
     opts: &Options,
     policy: &mut AdbPolicy,
-    mark: &mut u64,
+    mark: &mut Option<u64>,
 ) -> Result<()> {
     let dev = usbnet::Device::open(found)?;
     let mac = dev.mac;
@@ -517,7 +517,7 @@ fn session(
     drop(rx);
     // Not earlier: our own `kill` calls bump the counter. Not later: the phone may re-enumerate
     // while the service and interfaces are being removed.
-    *mark = usbio::change_count();
+    *mark = Some(usbio::change_count());
     if (service_created || (!launchd::is_installed() && netservice::exists().unwrap_or(true)))
         && let Err(e) = netservice::remove()
     {
@@ -842,7 +842,7 @@ pub fn run(opts: &Options) -> bool {
         last_hints.clear();
         announced_wait = false;
         info!("found phone {}", found.describe());
-        let mut mark = usbio::change_count();
+        let mut mark = None;
         let r = session(&found, opts, &mut adb_policy, &mut mark);
         if !opts.probe {
             state::write(state::Phase::Waiting, None, None, None, None);
@@ -874,7 +874,9 @@ pub fn run(opts: &Options) -> bool {
                 delay.as_secs()
             );
         }
-        pause(&STOP, mark, delay);
+        // Opening a phone can itself make it re-enumerate, so after a failed open only changes from
+        // now on count: otherwise each attempt would trigger the next one without a pause.
+        pause(&STOP, mark.unwrap_or_else(usbio::change_count), delay);
     }
     state::clear(); // pid-guarded: never removes another instance's status
     ok
