@@ -64,17 +64,30 @@ fn console_user() -> Option<RunAs> {
 /// Where `bin` really is, if that is safe to execute on behalf of `user`: a regular file owned by
 /// root or the user and not writable by group or others, in directories where nobody else can
 /// replace it. Run the returned path, not `bin`: a link could be changed after the check.
-fn trusted(bin: &Path, user: Option<&RunAs>) -> Option<PathBuf> {
-    let real = bin.canonicalize().ok()?;
-    let ours = |m: &std::fs::Metadata| m.uid() == 0 || user.is_some_and(|u| u.uid == m.uid());
-    let meta = std::fs::metadata(&real).ok()?;
-    let file_ok = meta.is_file() && ours(&meta) && meta.mode() & 0o022 == 0;
-    let dirs_ok = || {
-        real.ancestors().skip(1).all(|d| {
-            std::fs::metadata(d).is_ok_and(|m| ours(&m) && only_ours_can_replace(m.mode(), m.gid()))
-        })
-    };
-    (file_ok && dirs_ok()).then_some(real)
+/// The error says what was found wrong, for the log.
+fn trusted(bin: &Path, user: Option<&RunAs>) -> Result<PathBuf, String> {
+    let real = bin.canonicalize().map_err(|e| format!("{bin:?}: {e}"))?;
+    let ours = |uid: u32| uid == 0 || user.is_some_and(|u| u.uid == uid);
+    for (depth, path) in real.ancestors().enumerate() {
+        let m = std::fs::metadata(path).map_err(|e| format!("{path:?}: {e}"))?;
+        let (uid, gid, mode) = (m.uid(), m.gid(), m.mode() & 0o7777);
+        let safe_mode = match depth {
+            0 if !m.is_file() => return Err(format!("{path:?} is not a file")),
+            0 => mode & 0o022 == 0,
+            _ => only_ours_can_replace(mode, gid),
+        };
+        if !ours(uid) {
+            return Err(format!(
+                "{path:?} belongs to uid {uid}, not to root or the logged-in user"
+            ));
+        }
+        if !safe_mode {
+            return Err(format!(
+                "{path:?} is writable by others (mode {mode:o}, group {gid})"
+            ));
+        }
+    }
+    Ok(real)
 }
 
 /// Whether a directory's mode keeps other users from replacing its files. Homebrew's directories
@@ -86,8 +99,9 @@ fn only_ours_can_replace(mode: u32, gid: u32) -> bool {
     mode & STICKY != 0 || (mode & 0o002 == 0 && (mode & 0o020 == 0 || matches!(gid, WHEEL | ADMIN)))
 }
 
-/// Finds adb in PATH, Homebrew, or the console user's Android SDK.
-fn find(user: Option<&RunAs>) -> Option<PathBuf> {
+/// Finds adb in PATH, Homebrew, or the console user's Android SDK. The error says why each adb
+/// that was found is refused; it is empty if there is none.
+fn find(user: Option<&RunAs>) -> Result<PathBuf, String> {
     let mut candidates: Vec<PathBuf> = std::env::var_os("PATH")
         .map(|p| std::env::split_paths(&p).map(|d| d.join("adb")).collect())
         .unwrap_or_default();
@@ -96,10 +110,24 @@ fn find(user: Option<&RunAs>) -> Option<PathBuf> {
     if let Some(u) = user {
         candidates.push(u.home.join("Library/Android/sdk/platform-tools/adb"));
     }
-    candidates
-        .into_iter()
-        .filter(|p| usable(p))
-        .find_map(|p| trusted(&p, user))
+    first_trusted(&candidates, user)
+}
+
+fn first_trusted(candidates: &[PathBuf], user: Option<&RunAs>) -> Result<PathBuf, String> {
+    let mut refused: Vec<String> = Vec::new();
+    for bin in candidates.iter().filter(|p| usable(p)) {
+        match trusted(bin, user) {
+            Ok(real) => return Ok(real),
+            Err(why) => {
+                let why = format!("{bin:?} ({why})");
+                // PATH usually repeats a fixed candidate.
+                if !refused.contains(&why) {
+                    refused.push(why);
+                }
+            }
+        }
+    }
+    Err(refused.join("; "))
 }
 
 /// A relative path would be checked against the cwd but looked up in the child's PATH.
@@ -231,19 +259,27 @@ fn collect(child: &mut Child, deadline: Instant) -> std::io::Result<Option<Strin
     ))
 }
 
-fn adb(
-    bin: &Path,
-    user: Option<&RunAs>,
-    serial: &str,
-    args: &[&str],
-) -> std::io::Result<Option<String>> {
+/// The adb invocation, before deciding who runs it.
+fn command(bin: &Path, serial: &str, args: &[&str]) -> Command {
     let mut cmd = Command::new(bin);
     // adb takes the argument after `-s` as the serial even if it starts with `-`.
     cmd.arg("-s")
         .arg(serial)
         .args(args)
         .env_clear()
-        .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
+        .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+        // The adb server outlives us: it must not pin the directory `sudo` was run from.
+        .current_dir("/");
+    cmd
+}
+
+fn adb(
+    bin: &Path,
+    user: Option<&RunAs>,
+    serial: &str,
+    args: &[&str],
+) -> std::io::Result<Option<String>> {
+    let mut cmd = command(bin, serial, args);
     if unsafe { libc::geteuid() } == 0 {
         // Never run a user-writable binary as root: drop to the console user. Root's
         // supplementary groups go too (`CommandExt::groups` is unstable; pre_exec is the only
@@ -348,10 +384,13 @@ pub fn enable_tethering(serial: &str, function: &str) -> Outcome {
             "allow USB debugging on the phone (tap \"Allow\" on the prompt) so tethering can switch on automatically"
                 .to_owned(),
         ),
-        Outcome::NoAdb => (
+        Outcome::NoAdb if detail.is_empty() => (
             Level::Info,
-            "no adb that is safe to run was found; switch on USB tethering on the phone by hand"
-                .to_owned(),
+            "no adb found; switch on USB tethering on the phone by hand".to_owned(),
+        ),
+        Outcome::NoAdb => (
+            Level::Warn,
+            format!("will not run {detail}; switch on USB tethering on the phone by hand"),
         ),
     };
     let changed = NOTES
@@ -372,8 +411,9 @@ pub fn enable_tethering(serial: &str, function: &str) -> Outcome {
 fn attempt(serial: &str, function: &str) -> (Outcome, String) {
     // One lookup, so the binary is checked against the same user it then runs as.
     let user = console_user();
-    let Some(bin) = find(user.as_ref()) else {
-        return (Outcome::NoAdb, String::new());
+    let bin = match find(user.as_ref()) {
+        Ok(bin) => bin,
+        Err(refused) => return (Outcome::NoAdb, refused),
     };
     let call = |args: &[&str]| adb(&bin, user.as_ref(), serial, args);
     match call(&["get-state"]) {
@@ -414,13 +454,13 @@ mod tests {
 
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(
-            trusted(&bin, Some(&me)).is_some(),
+            trusted(&bin, Some(&me)).is_ok(),
             "owned by the user, not writable by others"
         );
 
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o777)).unwrap();
         assert!(
-            trusted(&bin, Some(&me)).is_none(),
+            trusted(&bin, Some(&me)).is_err(),
             "world-writable must be rejected"
         );
 
@@ -432,11 +472,11 @@ mod tests {
         };
         if me.uid != 0 {
             assert!(
-                trusted(&bin, Some(&stranger)).is_none(),
+                trusted(&bin, Some(&stranger)).is_err(),
                 "owned by someone else must be rejected"
             );
         }
-        assert!(trusted(&dir.join("missing"), Some(&me)).is_none());
+        assert!(trusted(&dir.join("missing"), Some(&me)).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -449,7 +489,7 @@ mod tests {
             gid: 0,
             home: dir.clone(),
         };
-        assert!(trusted(&dir, Some(&me)).is_none());
+        assert!(trusted(&dir, Some(&me)).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -577,11 +617,27 @@ mod tests {
             gid: 0,
             home: dir.clone(),
         };
-        assert_eq!(trusted(&link, Some(&me)), Some(bin.clone()));
+        assert_eq!(trusted(&link, Some(&me)), Ok(bin.clone()));
         mode(&dir, 0o777);
-        assert_eq!(trusted(&bin, Some(&me)), None, "anyone could replace it");
+        // Found twice, refused once, naming the candidate and what is wrong with it.
+        let why = first_trusted(&[link.clone(), link.clone()], Some(&me)).unwrap_err();
+        assert_eq!(why.matches(&format!("{link:?}")).count(), 1, "{why}");
+        assert!(
+            why.contains(&format!("{dir:?} is writable by others (mode 777")),
+            "{why}"
+        );
+        assert_eq!(
+            first_trusted(&[dir.join("none")], Some(&me)),
+            Err(String::new())
+        );
         mode(&dir, 0o755);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn adb_does_not_inherit_our_working_directory() {
+        let cmd = command(Path::new("/bin/adb"), "s", &["get-state"]);
+        assert_eq!(cmd.get_current_dir(), Some(Path::new("/")));
     }
 
     #[test]
