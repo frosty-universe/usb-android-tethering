@@ -342,6 +342,7 @@ fn session(found: &usbnet::Found, opts: &Options, policy: &mut AdbPolicy) -> Res
             let (link, nic) = (link.clone(), nic.clone());
             move || {
                 let _end_session = KillOnDrop(link.clone()); // also on panic
+                usbio::prefer_low_latency();
                 if let Err(e) = nic_loop(&link, &nic)
                     && link.is_alive()
                 {
@@ -549,7 +550,7 @@ struct PhoneMemory {
     sent: u32,
     /// Stalled-phone switches since a link last worked.
     flips: u32,
-    /// Consecutive "not ready" answers.
+    /// Consecutive "not ready" or "unauthorized" answers.
     waits: u32,
     next: Option<Instant>,
     next_flip: Option<Instant>,
@@ -588,7 +589,7 @@ impl AdbPolicy {
     fn record(&mut self, serial: &str, need: Need, outcome: adb::Outcome, now: Instant) {
         use adb::Outcome::{NoAdb, NotReady, Refused, Sent, Unauthorized};
         let m = self.0.entry(serial.to_owned()).or_default();
-        // A long silence means the phone was away: its "not ready" streak is over.
+        // A long silence means the phone was away: the streak is over.
         if m.next
             .is_some_and(|t| now.saturating_duration_since(t) > Duration::from_secs(60))
         {
@@ -601,10 +602,14 @@ impl AdbPolicy {
                 5..15 => 5,
                 _ => 10,
             },
-            Unauthorized => 5,
+            // Soon at first, to catch the tap on "Allow"; rarely once it is clearly not coming.
+            Unauthorized => match m.waits {
+                0..12 => 5,
+                _ => 30,
+            },
             NoAdb => 30,
         };
-        m.waits = if outcome == NotReady {
+        m.waits = if matches!(outcome, NotReady | Unauthorized) {
             m.waits.saturating_add(1)
         } else {
             0
@@ -964,6 +969,20 @@ mod tests {
         now += secs(120);
         p.record(S, Need::TetheringOff, NotReady, now);
         assert_eq!(p.ready_at(S, Need::TetheringOff), Some(now + secs(2)));
+    }
+
+    #[test]
+    fn an_ignored_debugging_prompt_is_asked_about_less_often() {
+        let (mut p, mut now) = (AdbPolicy::default(), Instant::now());
+        let mut delays = Vec::new();
+        for _ in 0..14 {
+            p.record(S, Need::TetheringOff, Unauthorized, now);
+            let next = p.ready_at(S, Need::TetheringOff).unwrap();
+            delays.push((next - now).as_secs());
+            now = next;
+        }
+        assert_eq!(delays[..12], [5; 12]);
+        assert_eq!(delays[12..], [30, 30]);
     }
 
     #[test]
