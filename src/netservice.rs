@@ -3,19 +3,27 @@
 //! installs routes and DNS, and ranks it by service order — so every app and VPN client that
 //! uses the standard SystemConfiguration APIs sees an ordinary wired Ethernet network.
 //!
-//! The service only exists while the tether is running: it is removed on exit, by the crash
-//! guard if the process dies, and at the next start if both were killed.
+//! A foreground run removes the service on exit (or the crash guard or next start does). The
+//! installed background service keeps it until `uninstall`, like a USB Ethernet adapter's.
 
 use anyhow::{Context, Result, bail};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::net::Ipv4Addr;
-use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::process::{Command, Output, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 /// Fixed ID so a leftover service is always recognisable as ours.
 pub const SERVICE_ID: &str = "0A5B7E7E-7E7E-4A4A-8D8D-0000000A7070";
 pub const SERVICE_NAME: &str = "USB Android Tethering";
 const RETRY_DELAY: Duration = Duration::from_millis(300);
+const ATTEMPTS: u32 = 3;
+/// A preference change may wait on another writer's lock; a store read is polled and must not.
+const PREFS_TIMEOUT: Duration = Duration::from_secs(20);
+const STORE_TIMEOUT: Duration = Duration::from_secs(5);
+/// scutil reads lines into a 2 KiB buffer and caps a command's arguments at about 100.
+const MAX_ORDER_LINE: usize = 2000;
+const MAX_ORDER_IDS: usize = 90;
 
 /// scutil reports failures on stdout and still exits 0, so its own wording is what we check.
 /// "No such key" is deliberately absent: it is the expected answer when removing a link that
@@ -27,34 +35,99 @@ const FAILURES: [&str; 4] = [
     "too many arguments",
 ];
 
+/// A failed `commit` or `apply` prints only the error string, so these must be a whole line:
+/// inside a dumped dictionary the same words follow a `key : `.
+const FAILURE_LINES: [&str; 7] = [
+    "Permission denied",
+    "Failed!",
+    "Lock already held",
+    "Write attempted on stale version of object",
+    "Preference session not active",
+    "Configuration daemon session not active",
+    "Configuration daemon not (no longer) available",
+];
+
 fn check(text: &str) -> Result<()> {
-    if let Some(f) = FAILURES.iter().find(|f| text.contains(**f)) {
+    let found = FAILURES.iter().find(|f| text.contains(**f)).or_else(|| {
+        FAILURE_LINES
+            .iter()
+            .find(|f| text.lines().any(|l| l.trim() == **f))
+    });
+    if let Some(f) = found {
         bail!("scutil: {f}: {}", text.trim());
     }
     Ok(())
 }
 
-fn scutil(args: &[&str], script: &str) -> Result<String> {
-    let mut child = Command::new("/usr/sbin/scutil")
-        .args(args)
+/// Reads a pipe to its end on a thread, so the caller can stop waiting for it.
+fn drain(pipe: Option<impl Read + Send + 'static>) -> mpsc::Receiver<Vec<u8>> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut p) = pipe {
+            let _ = p.read_to_end(&mut buf);
+        }
+        let _ = tx.send(buf);
+    });
+    rx
+}
+
+/// Like `Command::output` with `input` on stdin, but killed if not finished within `limit`:
+/// the callers run on the supervision loop, which must never block for good.
+fn output_within(cmd: &mut Command, input: &[u8], limit: Duration) -> Result<Output> {
+    let deadline = Instant::now() + limit;
+    let mut child = cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .context("start scutil (needed to change macOS network settings)")?;
+        .context("start")?;
+    let stdout = drain(child.stdout.take());
+    let stderr = drain(child.stderr.take());
+    let sent = match child.stdin.take() {
+        Some(mut s) => s.write_all(input),
+        None => Ok(()),
+    };
+    let left = || deadline.saturating_duration_since(Instant::now());
+    let finished = (|| {
+        let out = stdout.recv_timeout(left()).ok()?;
+        let err = stderr.recv_timeout(left()).ok()?;
+        loop {
+            if let Some(status) = child.try_wait().ok()? {
+                return Some((status, out, err));
+            }
+            if left().is_zero() {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    })();
+    let Some((status, stdout, stderr)) = finished else {
+        let _ = child.kill();
+        let _ = child.wait();
+        bail!("no answer within {limit:?}");
+    };
+    sent.context("send commands")?;
+    Ok(Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
+fn scutil(args: &[&str], script: &str, limit: Duration) -> Result<String> {
     let mut input = String::with_capacity(script.len() + 8);
     input.push_str(script);
     if !input.ends_with('\n') {
         input.push('\n');
     }
     input.push_str("quit\n");
-    child
-        .stdin
-        .take()
-        .context("scutil stdin")?
-        .write_all(input.as_bytes())
-        .context("send commands to scutil")?;
-    let out = child.wait_with_output().context("wait for scutil")?;
+    let out = output_within(
+        Command::new("/usr/sbin/scutil").args(args),
+        input.as_bytes(),
+        limit,
+    )
+    .context("run scutil (needed to change macOS network settings)")?;
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&out.stderr);
     check(&format!("{stdout}{stderr}"))?;
@@ -63,7 +136,7 @@ fn scutil(args: &[&str], script: &str) -> Result<String> {
 }
 
 fn prefs(script: &str) -> Result<String> {
-    scutil(&["--prefs"], script)
+    scutil(&["--prefs"], script, PREFS_TIMEOUT)
 }
 
 /// IDs listed under a `list <dir>` path, with `prefix` removed and any deeper path dropped.
@@ -139,36 +212,39 @@ fn quote(s: &str) -> String {
     out
 }
 
+/// IDs made only of these need no quoting and survive the `d.show` round trip unchanged.
 fn valid_order_id(id: &str) -> bool {
     !id.is_empty()
         && id
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
 
-fn parse_service_order(text: &str) -> Vec<String> {
-    let mut in_order = false;
-    let mut out = Vec::new();
-    for l in text.lines() {
-        let t = l.trim();
-        if t.starts_with("ServiceOrder") {
-            in_order = true;
-        } else if in_order {
-            if t.starts_with('}') {
-                break;
-            }
-            if let Some((_, id)) = t.split_once(" : ") {
-                let id = id.trim();
-                if valid_order_id(id) {
-                    out.push(id.to_string());
-                }
-            }
-        }
+/// The ServiceOrder in a `d.show` dump, or `None` if any entry could not be written back
+/// verbatim: rewriting a partial list would drop the user's own services from it.
+fn parse_service_order(text: &str) -> Option<Vec<String>> {
+    let mut lines = text.lines().map(str::trim_start);
+    let Some(head) = lines.find(|l| l.starts_with("ServiceOrder :")) else {
+        return Some(Vec::new());
+    };
+    if !head.trim_end().ends_with("<array> {") {
+        return None;
     }
-    out
+    let mut out = Vec::new();
+    for l in lines {
+        if l.trim_end() == "}" {
+            return Some(out);
+        }
+        let (index, id) = l.split_once(" : ")?;
+        if index.parse() != Ok(out.len()) || !valid_order_id(id) {
+            return None;
+        }
+        out.push(id.to_string());
+    }
+    None
 }
 
-fn service_order(set: &str) -> Result<Vec<String>> {
+fn service_order(set: &str) -> Result<Option<Vec<String>>> {
     let set = checked_set(set)?;
     Ok(parse_service_order(&prefs(&format!(
         "get {set}/Network/Global/IPv4\nd.show\n"
@@ -176,15 +252,34 @@ fn service_order(set: &str) -> Result<Vec<String>> {
 }
 
 /// Script fragment that rewrites a set's ServiceOrder, keeping the dict's other keys.
-fn set_order_script(set: &str, order: &[String]) -> String {
+/// `None` if the list is too long for scutil, which would truncate it.
+fn set_order_script(set: &str, order: &[String]) -> Option<String> {
     let path = format!("{set}/Network/Global/IPv4");
-    format!(
-        "d.init\nget {path}\nd.add ServiceOrder * {}\nset {path}\n",
-        order.join(" ")
-    )
+    let change = if order.is_empty() {
+        "d.remove ServiceOrder".to_string()
+    } else {
+        format!("d.add ServiceOrder * {}", order.join(" "))
+    };
+    (order.len() <= MAX_ORDER_IDS && change.len() <= MAX_ORDER_LINE)
+        .then(|| format!("d.init\nget {path}\n{change}\nset {path}\n"))
 }
 
-fn install_script(ifname: &str, set: &str, order: &[String]) -> String {
+/// The order change that goes with adding the service; `None` if the order can't be rewritten.
+fn add_to_order(set: &str, current: Option<Vec<String>>, first: bool) -> Option<String> {
+    let mut order = current?;
+    order.retain(|s| s != SERVICE_ID);
+    if first {
+        order.insert(0, SERVICE_ID.into());
+    } else if order.is_empty() {
+        // Listing only ourselves would rank us above every unlisted network.
+        return Some(String::new());
+    } else {
+        order.push(SERVICE_ID.into());
+    }
+    set_order_script(set, &order)
+}
+
+fn install_script(ifname: &str, set: &str, order_change: &str) -> String {
     let (id, name) = (SERVICE_ID, quote(SERVICE_NAME));
     format!(
         "d.init\n\
@@ -203,11 +298,10 @@ fn install_script(ifname: &str, set: &str, order: &[String]) -> String {
          d.add FTPPassive # 1\n\
          set /NetworkServices/{id}/Proxies\n\
          set {set}/Network/Service/{id} /NetworkServices/{id}\n\
-         {order}\
+         {order_change}\
          commit\n\
          apply\n",
         quote(ifname),
-        order = set_order_script(set, order),
     )
 }
 
@@ -220,53 +314,52 @@ pub fn exists() -> Result<bool> {
 fn install_once(ifname: &str, first: bool) -> Result<()> {
     let current = current_set()?;
     let set = checked_set(&current)?;
-    let mut order = service_order(set)?;
-    order.retain(|s| s != SERVICE_ID);
-    if first {
-        order.insert(0, SERVICE_ID.into());
-    } else {
-        order.push(SERVICE_ID.into());
-    }
-    prefs(&install_script(ifname, set, &order))?;
+    let order_change = add_to_order(set, service_order(set)?, first).unwrap_or_else(|| {
+        log::warn!("leaving the network service order unchanged: it cannot be rewritten safely");
+        String::new()
+    });
+    prefs(&install_script(ifname, set, &order_change))?;
     Ok(())
+}
+
+/// Runs `op` until it succeeds, a few times: a commit fails if System Settings (or the crash
+/// guard) changed the preferences concurrently, and scutil can fail transiently.
+fn retry<T>(pause: Duration, mut op: impl FnMut() -> Result<T>) -> Result<T> {
+    let mut attempt = 1;
+    loop {
+        match op() {
+            Err(_) if attempt < ATTEMPTS => std::thread::sleep(pause),
+            done => return done,
+        }
+        attempt += 1;
+    }
 }
 
 /// Creates the service for `ifname`. `first` puts it at the top of the service order so
 /// macOS (and VPN clients) prefer it over Wi-Fi.
 pub fn install(ifname: &str, first: bool) -> Result<()> {
     let ifname = checked_ifname(ifname)?;
-    if exists()? {
+    if retry(RETRY_DELAY, exists)? {
         remove().context("remove the previous network service first")?;
     }
-    let mut last = None;
-    // A commit fails if System Settings (or another tool) changed the prefs concurrently.
-    for _ in 0..3 {
-        match install_once(ifname, first) {
-            Ok(()) if exists()? => return Ok(()),
-            Ok(()) => {
-                last = Some(anyhow::anyhow!(
-                    "the service was not listed after the commit"
-                ))
-            }
-            Err(e) => last = Some(e),
-        }
-        std::thread::sleep(RETRY_DELAY);
-    }
-    Err(last.expect("loop runs at least once")).context(
-        "could not add the network service; open System Settings → Network, then try again",
-    )
+    retry(RETRY_DELAY, || {
+        install_once(ifname, first)?;
+        anyhow::ensure!(exists()?, "the service was not listed after the commit");
+        Ok(())
+    })
+    .context("could not add the network service; open System Settings → Network, then try again")
 }
 
 fn remove_once() -> Result<()> {
     let mut script = String::new();
     for set in sets()? {
         let set = checked_set(&set)?;
-        // Reordering is best effort: an unreadable order must not stop the removal itself.
-        if let Ok(order) = service_order(set)
+        // Reordering is best effort: a stale ID left in the order is ignored by macOS.
+        if let Ok(Some(order)) = service_order(set)
             && order.iter().any(|s| s == SERVICE_ID)
         {
             let rest: Vec<String> = order.into_iter().filter(|s| s != SERVICE_ID).collect();
-            script += &set_order_script(set, &rest);
+            script += &set_order_script(set, &rest).unwrap_or_default();
         }
         script += &format!("remove {set}/Network/Service/{SERVICE_ID}\n");
     }
@@ -277,31 +370,22 @@ fn remove_once() -> Result<()> {
 
 /// Removes the service from every network location. Returns true if it existed.
 pub fn remove() -> Result<bool> {
-    if !exists()? {
+    if !retry(RETRY_DELAY, exists)? {
         return Ok(false);
     }
-    let mut last = None;
-    // Retried: the crash guard and `uninstall` may race, and a commit fails on stale prefs.
-    for _ in 0..3 {
-        match remove_once() {
-            Ok(()) if !exists()? => return Ok(true),
-            Ok(()) => {
-                last = Some(anyhow::anyhow!(
-                    "the service is still listed after the commit"
-                ))
-            }
-            Err(e) => last = Some(e),
-        }
-        std::thread::sleep(RETRY_DELAY);
-    }
-    Err(last.expect("loop runs at least once")).context(
+    retry(RETRY_DELAY, || {
+        remove_once()?;
+        anyhow::ensure!(!exists()?, "the service is still listed after the commit");
+        Ok(true)
+    })
+    .context(
         "could not remove the network service; close System Settings → Network and retry, \
          or run `sudo usb-android-tethering cleanup`",
     )
 }
 
 fn store_get(key: &str) -> String {
-    scutil(&[], &format!("show {key}\n")).unwrap_or_default()
+    scutil(&[], &format!("show {key}\n"), STORE_TIMEOUT).unwrap_or_default()
 }
 
 /// First IPv4 address under `key` in a `d.show` dump: either a scalar (`Router : 1.2.3.4`)
@@ -348,23 +432,40 @@ pub struct Info {
     pub dns: Vec<Ipv4Addr>,
 }
 
-/// Address macOS configured on the service, once DHCP has completed (`None` while there is
-/// no address or only a self-assigned link-local one).
-pub fn info() -> Option<Info> {
-    let v4 = store_get(&format!("State:/Network/Service/{SERVICE_ID}/IPv4"));
-    let ip = first_addr(&v4, "Addresses")?;
+/// Splits the output of two `show` commands after the first answer: scutil closes a
+/// dictionary with an unindented `}`, and a missing key is a single line.
+fn split_answers(text: &str) -> (&str, &str) {
+    let mut end = 0;
+    for l in text.split_inclusive('\n') {
+        end += l.len();
+        if l.trim_end() == "}" || l.trim() == "No such key" {
+            break;
+        }
+    }
+    text.split_at(end)
+}
+
+fn parse_info(text: &str) -> Option<Info> {
+    let (v4, dns) = split_answers(text);
+    let ip = first_addr(v4, "Addresses")?;
     // 169.254/16 means DHCP failed and macOS self-assigned an address: not usable.
     if ip.is_link_local() {
         return None;
     }
-    let dns = parse_dns(&store_get(&format!(
-        "State:/Network/Service/{SERVICE_ID}/DNS"
-    )));
     Some(Info {
         ip,
-        router: first_addr(&v4, "Router"),
-        dns,
+        router: first_addr(v4, "Router"),
+        dns: parse_dns(dns),
     })
+}
+
+/// Address macOS configured on the service, once DHCP has completed (`None` while there is
+/// no address or only a self-assigned link-local one).
+pub fn info() -> Option<Info> {
+    // One scutil run for both keys: this is polled while the link comes up.
+    parse_info(&store_get(&format!(
+        "State:/Network/Service/{SERVICE_ID}/IPv4\nshow State:/Network/Service/{SERVICE_ID}/DNS"
+    )))
 }
 
 /// Current primary interface according to configd (what VPN clients follow).
@@ -422,11 +523,56 @@ mod tests {
 
     #[test]
     fn parses_service_order() {
-        let t = "<dictionary> {\n  ServiceOrder : <array> {\n    0 : A\n    1 : B\n  }\n  Other : 1\n}\n";
-        assert_eq!(parse_service_order(t), vec!["A", "B"]);
+        let t = "<dictionary> {\n  ServiceOrder : <array> {\n    0 : A\n    1 : com.example.vpn\n  }\n  Other : 1\n}\n";
+        assert_eq!(parse_service_order(t).unwrap(), ["A", "com.example.vpn"]);
         let empty = "<dictionary> {\n  ServiceOrder : <array> {\n  }\n}\n";
-        assert!(parse_service_order(empty).is_empty());
-        assert!(parse_service_order("").is_empty());
+        assert!(parse_service_order(empty).unwrap().is_empty());
+        assert!(parse_service_order("").unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_order_that_cannot_be_reproduced_is_never_rewritten() {
+        for entries in [
+            "    0 : A\n    1 : has space\n",
+            "    0 : A\n    1 : x\"; remove /Sets\n",
+            "    0 : A\n    1 : \n",
+            "    0 : A\n    1 : B \n",
+            "    0 : A\nsplit value\n",
+            "    0 : A\n    2 : C\n",
+        ] {
+            let t = format!("<dictionary> {{\n  ServiceOrder : <array> {{\n{entries}  }}\n}}\n");
+            assert_eq!(parse_service_order(&t), None, "{entries:?}");
+        }
+        // Truncated output, and a value that is not an array.
+        assert_eq!(
+            parse_service_order("  ServiceOrder : <array> {\n    0 : A\n"),
+            None
+        );
+        assert_eq!(parse_service_order("  ServiceOrder : A\n"), None);
+        assert_eq!(add_to_order("/Sets/X", None, true), None);
+    }
+
+    #[test]
+    fn an_empty_order_removes_the_key() {
+        let s = set_order_script("/Sets/X", &[]).unwrap();
+        assert!(s.contains("\nd.remove ServiceOrder\n"), "{s}");
+        assert!(!s.contains("d.add"), "{s}");
+    }
+
+    #[test]
+    fn an_order_too_long_for_scutil_is_left_alone() {
+        let uuids: Vec<String> = vec![SERVICE_ID.into(); 60];
+        assert_eq!(set_order_script("/Sets/X", &uuids), None);
+        let short: Vec<String> = vec!["0".into(); MAX_ORDER_IDS + 1];
+        assert_eq!(set_order_script("/Sets/X", &short), None);
+    }
+
+    #[test]
+    fn a_fallback_service_never_jumps_an_unlisted_network() {
+        let none = add_to_order("/Sets/X", Some(Vec::new()), false);
+        assert_eq!(none.as_deref(), Some(""));
+        let s = add_to_order("/Sets/X", Some(vec![SERVICE_ID.into(), "A".into()]), false).unwrap();
+        assert!(s.contains(&format!("* A {SERVICE_ID}\n")), "{s}");
     }
 
     #[test]
@@ -440,7 +586,7 @@ mod tests {
 
     #[test]
     fn order_script_keeps_other_keys() {
-        let s = set_order_script("/Sets/X", &["A".into(), "B".into()]);
+        let s = set_order_script("/Sets/X", &["A".into(), "B".into()]).unwrap();
         assert_eq!(
             s,
             "d.init\nget /Sets/X/Network/Global/IPv4\nd.add ServiceOrder * A B\nset /Sets/X/Network/Global/IPv4\n"
@@ -449,7 +595,8 @@ mod tests {
 
     #[test]
     fn install_script_quotes_values_and_orders_the_service() {
-        let s = install_script("feth7070", "/Sets/X", &[SERVICE_ID.into(), "A".into()]);
+        let order = add_to_order("/Sets/X", Some(vec!["A".into()]), true).unwrap();
+        let s = install_script("feth7070", "/Sets/X", &order);
         assert!(s.contains("d.add DeviceName \"feth7070\"\n"));
         assert!(s.contains(&format!("d.add UserDefinedName \"{SERVICE_NAME}\"\n")));
         assert!(s.contains(&format!(
@@ -503,8 +650,65 @@ mod tests {
         ] {
             assert!(check(bad).is_err(), "missed failure in {bad:?}");
         }
+        // What a failed commit or apply prints: the bare error string.
+        for bad in [
+            "Permission denied\n",
+            "  Write attempted on stale version of object\n",
+        ] {
+            assert!(check(bad).is_err(), "missed failure in {bad:?}");
+        }
+        check("<dictionary> {\n  UserDefinedName : Permission denied\n}\n").unwrap();
         // The expected answer when removing a link that is already gone is not a failure.
         check("  No such key\n<dictionary> {\n}\n").unwrap();
         check("<dictionary> {\n  CurrentSet : /Sets/X\n}\n").unwrap();
+    }
+
+    #[test]
+    fn one_transient_failure_does_not_end_the_retries() {
+        let mut calls = 0;
+        let r = retry(Duration::ZERO, || {
+            calls += 1;
+            anyhow::ensure!(calls > 1, "scutil hiccup");
+            Ok(calls)
+        });
+        assert_eq!(r.unwrap(), 2);
+        let mut calls = 0;
+        let r: Result<()> = retry(Duration::ZERO, || {
+            calls += 1;
+            bail!("down")
+        });
+        assert!(r.is_err());
+        assert_eq!(calls, ATTEMPTS);
+    }
+
+    #[test]
+    fn a_hung_command_is_abandoned() {
+        // `; true` keeps a grandchild holding the pipes after the shell is killed.
+        let started = Instant::now();
+        let r = output_within(
+            Command::new("/bin/sh").args(["-c", "sleep 5; true"]),
+            b"",
+            Duration::from_millis(200),
+        );
+        assert!(r.is_err());
+        assert!(started.elapsed() < Duration::from_secs(3));
+        let out = output_within(&mut Command::new("/bin/cat"), b"hi", PREFS_TIMEOUT).unwrap();
+        assert_eq!(out.stdout, b"hi");
+        assert!(out.status.success());
+    }
+
+    #[test]
+    fn one_run_answers_for_address_and_dns() {
+        let v4 = "<dictionary> {\n  Addresses : <array> {\n    0 : 192.168.1.2\n  }\n  Router : 192.168.1.1\n}\n";
+        let dns = "<dictionary> {\n  ServerAddresses : <array> {\n    0 : fe80::1\n    1 : 1.1.1.1\n  }\n}\n";
+        let i = parse_info(&format!("{v4}{dns}")).unwrap();
+        assert_eq!(i.ip, ip(192, 168, 1, 2));
+        assert_eq!(i.router, Some(ip(192, 168, 1, 1)));
+        assert_eq!(i.dns, vec![ip(1, 1, 1, 1)]);
+        let i = parse_info(&format!("{v4}  No such key\n")).unwrap();
+        assert!(i.dns.is_empty());
+        // Without an address, nothing of the DNS answer may be taken for one.
+        let stray = "<dictionary> {\n  Addresses : <array> {\n    0 : 10.0.0.9\n  }\n}\n";
+        assert!(parse_info(&format!("  No such key\n{stray}")).is_none());
     }
 }
