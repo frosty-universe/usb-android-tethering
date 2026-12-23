@@ -7,4 +7,3 @@
 | Phones that reject RNDIS while NCM stalls stay offline | Low | Retries back off to every 5 minutes |
 | The source archive used by `install.sh` is not signed | Medium | Known, documented in `SECURITY.md` |
 | Whole process runs as root | Medium | Known, documented |
-| A pre-release tag would publish as "latest" and update the tap | Low | Open: do not push pre-release tags |

@@ -28,6 +28,8 @@ Checked by unit tests, fuzzing of every parser that reads phone data, and macOS 
 - RNDIS: device keepalives are answered, invalid phone MAC addresses are rejected, and the last message in a transfer is padded to the phone's alignment.
 - Data that arrives in a USB transfer as it times out is delivered instead of dropped, and an endpoint that keeps failing ends the session instead of spinning.
 - NCM and ECM receive buffers are a multiple of the USB packet size, so a full last packet cannot overflow them.
+- Stopping no longer waits up to 5 s when the phone has stopped taking data, and a slow RNDIS phone gets the full 5 s to answer.
+- `install` works again after `launchctl disable`, and suggested commands use the path the program was started with.
 - BPF errors report the real cause, and truncated captures are dropped instead of sent on.
 - `install` creates `/Library/PrivilegedHelperTools` when it is missing, refuses it if it is a symlink, and restores the previous service if the new one does not start.
 - Log rotation no longer follows symlinks, and output to a closed pipe no longer panics.
@@ -40,7 +42,8 @@ Checked by unit tests, fuzzing of every parser that reads phone data, and macOS 
 - The USB and transmit threads run at macOS's interactive priority, and the transmit queue no longer locks a mutex or allocates per transfer.
 - DHCP restarts after a lost address back off from 30 s to 5 minutes, because each one disturbs other network clients.
 - `devices --json` reports `native_status` for phones that a macOS driver has claimed.
-- Dependencies: `ctrlc` 3.5.4, `serde_json` 1.0.157, `codeql-action` 4.39.6.
+- Every dependency is at its newest version that supports Rust 1.88, including `libc` 0.2.192, `ctrlc` 3.5.4 and `serde_json` 1.0.157. `codeql-action` is at 4.39.6.
+- A pre-release tag is published as a pre-release and leaves the Homebrew tap alone.
 
 ## [0.2.1] - 2026-11-20
 

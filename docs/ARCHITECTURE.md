@@ -45,7 +45,7 @@ The program is a USB network *host* in userspace. It speaks the phone's tetherin
 1. A kernel BPF program (`BIOCSETF`) on `feth7071` passes only IPv4 and ARP. Nothing else is ever copied to userspace.
 2. The `nic-tx` thread blocks in `poll()` on the BPF descriptor and a self-pipe, with no timeout. One `read()` returns a batch of frames.
 3. `Framing::pack_with` packs as many frames as the phone accepts directly from the BPF buffer into a transfer buffer. One buffer and one frame-index vector are allocated for the lifetime of the thread; packing itself allocates nothing. The limits come from RNDIS `INITIALIZE_CMPLT` or from NCM `GET_NTB_PARAMETERS`. ECM carries one frame per transfer.
-4. `usbio::TxPool` submits the transfer asynchronously. Up to **8** can be in flight, and the thread only blocks when all 8 are busy (backpressure).
+4. `usbio::TxPool` submits the transfer asynchronously. Up to **8** can be in flight, and the thread only blocks when all 8 are busy (backpressure). That wait ends within 100 ms of the session ending.
 
 ## Threads and processes
 

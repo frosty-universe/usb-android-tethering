@@ -179,7 +179,7 @@ impl Control<'_> {
             .write_control(0x21, 0x00, 0, self.ctrl_if, &msg, CTRL_TIMEOUT)
             .context("RNDIS SEND_ENCAPSULATED_COMMAND")?;
         let mut buf = vec![0u8; 4096];
-        for _ in 0..100 {
+        loop {
             if STOP.load(std::sync::atomic::Ordering::Relaxed) {
                 bail!("stopping RNDIS command")
             }

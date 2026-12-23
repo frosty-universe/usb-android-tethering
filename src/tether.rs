@@ -193,7 +193,9 @@ fn nic_loop(link: &Arc<Link>, nic: &feth::Feth) -> Result<()> {
         if ranges.is_empty() {
             continue;
         }
-        let (packets, bytes) = send_batch(&framing, &buf, &ranges, |fill| pool.send(fill))?;
+        let (packets, bytes) = send_batch(&framing, &buf, &ranges, |fill| {
+            pool.send(|| link.is_alive(), fill)
+        })?;
         link.counters
             .tx_packets
             .fetch_add(packets, Ordering::Relaxed);
@@ -511,7 +513,8 @@ fn session(found: &usbnet::Found, opts: &Options, policy: &mut AdbPolicy) -> Res
         && let Err(e) = netservice::remove()
     {
         error!(
-            "could not remove network service: {e:#} — run `sudo usb-android-tethering cleanup`"
+            "could not remove network service: {e:#} — run `sudo {} cleanup`",
+            crate::program()
         );
     }
     drop(link);

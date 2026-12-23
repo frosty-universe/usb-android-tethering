@@ -4,7 +4,7 @@
 |---|---|
 | `cargo fmt --check` | Verified |
 | Clippy for macOS arm64, warnings as errors (cross) | Verified |
-| Unit tests on Linux through a libc shim | Verified: 163 passed, 0 failed |
+| Unit tests on Linux through a libc shim | Verified: 164 passed, 0 failed |
 | Fuzzing with overflow checks: NCM, RNDIS, DHCP, Ethernet/IP, USB descriptors, BPF records | Verified: about 41 million mutated inputs, no panic |
 | `cargo audit` (1,689 advisories) | Verified: no advisories, no yanked crates |
 | shellcheck, `zsh -n`, actionlint | Verified |

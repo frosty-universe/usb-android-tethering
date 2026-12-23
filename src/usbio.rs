@@ -8,12 +8,12 @@
 //! Transfers are never freed while libusb owns them: shutdown cancels them and waits until
 //! every completion callback has run (leaking instead of freeing if that ever times out).
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use rusb::ffi::{self, constants::*};
 use rusb::{GlobalContext, Hotplug, HotplugBuilder, UsbContext};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Condvar, Mutex, Once};
 use std::time::{Duration, Instant};
 
@@ -407,6 +407,21 @@ extern "system" fn tx_done(t: *mut ffi::libusb_transfer) {
     }
 }
 
+/// The next free transfer. Gives up after `limit`, or within 100 ms of `alive` turning false.
+fn wait_free(free: &Receiver<usize>, limit: Duration, alive: impl Fn() -> bool) -> Result<usize> {
+    let deadline = Instant::now() + limit;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match free.recv_timeout(left.min(Duration::from_millis(100))) {
+            Ok(t) => return Ok(t),
+            Err(RecvTimeoutError::Disconnected) => bail!("USB transmit pool closed"),
+            Err(RecvTimeoutError::Timeout) if !alive() => bail!("USB link is down"),
+            Err(RecvTimeoutError::Timeout) if left.is_zero() => bail!("USB transmit stalled"),
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+    }
+}
+
 impl TxPool {
     pub fn new(
         handle: *mut ffi::libusb_device_handle,
@@ -440,14 +455,16 @@ impl TxPool {
 
     /// Takes a free transfer (waiting while all are busy), lets `fill` write up to `size`
     /// bytes into it, and submits it. `fill` returns the length to send (0 = nothing).
-    pub fn send(&mut self, fill: impl FnOnce(&mut [u8]) -> usize) -> Result<()> {
+    /// `alive` ends the wait early when the session is over.
+    pub fn send(
+        &mut self,
+        alive: impl Fn() -> bool,
+        fill: impl FnOnce(&mut [u8]) -> usize,
+    ) -> Result<()> {
         if self.shared.stopping.load(Ordering::Acquire) {
             bail!("USB link is down");
         }
-        let t = self
-            .free
-            .recv_timeout(Duration::from_secs(5))
-            .context("USB transmit stalled")? as *mut ffi::libusb_transfer;
+        let t = wait_free(&self.free, Duration::from_secs(5), alive)? as *mut ffi::libusb_transfer;
         let buf = unsafe { std::slice::from_raw_parts_mut((*t).buffer, self.size) };
         let n = fill(buf).min(self.size);
         if n == 0 {
@@ -576,5 +593,18 @@ mod tests {
         wait_for_change(&mut seen, Duration::from_millis(20));
         assert!(before.elapsed() >= Duration::from_millis(20));
         assert_eq!(seen, change_count());
+    }
+
+    #[test]
+    fn waiting_for_a_transfer_ends_with_the_session() {
+        let (tx, rx) = mpsc::sync_channel(1);
+        tx.try_send(7).unwrap();
+        let long = Duration::from_secs(5);
+        assert_eq!(wait_free(&rx, long, || true).unwrap(), 7);
+        let started = Instant::now();
+        assert!(wait_free(&rx, long, || false).is_err());
+        assert!(started.elapsed() < Duration::from_secs(2), "stopped early");
+        let e = wait_free(&rx, Duration::from_millis(30), || true).unwrap_err();
+        assert!(e.to_string().contains("stalled"), "{e}");
     }
 }

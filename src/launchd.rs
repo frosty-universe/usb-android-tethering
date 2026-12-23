@@ -277,6 +277,9 @@ impl Job for System {
     }
 
     fn start(&mut self) -> Result<()> {
+        // A job switched off with `launchctl disable` refuses to load; asking to install it is
+        // asking for it to run. Loading reports the error if this did not help.
+        let _ = launchctl(&["enable", &format!("system/{LABEL}")]);
         bootstrap()
     }
 }
@@ -579,8 +582,7 @@ mod tests {
 
     #[test]
     fn the_copied_program_is_a_new_private_file() {
-        let dir = std::env::temp_dir().join(format!("uat-copy-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = scratch("copybytes");
         let (from, to, other) = (dir.join("from"), dir.join("to"), dir.join("other"));
         std::fs::write(&from, b"program").unwrap();
         std::fs::set_permissions(&from, std::fs::Permissions::from_mode(0o777)).unwrap();

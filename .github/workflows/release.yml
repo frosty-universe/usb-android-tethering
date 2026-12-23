@@ -72,12 +72,15 @@ jobs:
           if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
             echo "release $GITHUB_REF_NAME already exists"
           else
-            gh release create "$GITHUB_REF_NAME" \
+            # v1.2.3-rc1 must not become "latest", which install.sh follows.
+            case $GITHUB_REF_NAME in *-*) pre=--prerelease ;; *) pre= ;; esac
+            gh release create "$GITHUB_REF_NAME" $pre \
               --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag
           fi
 
       # Runs only when the secret exists, so a release never fails because the tap is unset.
       - name: Update the Homebrew tap
+        if: ${{ !contains(github.ref_name, '-') }}
         env:
           TAP_TOKEN: ${{ secrets.TAP_TOKEN }}
         run: |

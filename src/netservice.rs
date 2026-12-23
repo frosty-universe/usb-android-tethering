@@ -378,10 +378,13 @@ pub fn remove() -> Result<bool> {
         anyhow::ensure!(!exists()?, "the service is still listed after the commit");
         Ok(true)
     })
-    .context(
-        "could not remove the network service; close System Settings → Network and retry, \
-         or run `sudo usb-android-tethering cleanup`",
-    )
+    .with_context(|| {
+        format!(
+            "could not remove the network service; close System Settings → Network and retry, \
+             or run `sudo {} cleanup`",
+            crate::program()
+        )
+    })
 }
 
 fn store_get(key: &str) -> Result<String> {
