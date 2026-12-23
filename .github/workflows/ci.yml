@@ -176,4 +176,4 @@ jobs:
         working-directory: fuzz
         env:
           RUSTFLAGS: "" # the harness includes parts of the program, so unused code is expected
-        run: cargo run --release -- 60
+        run: cargo run --release --locked -- 60

@@ -6,6 +6,35 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **`diagnose`**, a report about the Mac and the phone that is safe to paste into a public bug report. It leaves out serial numbers, addresses and the names of devices, networks and people.
+- `status` ends with a `Next:` line when something needs doing, and `--help` lists the exit codes.
+- Tests on real macOS as root: the network interfaces, the network service, and install, crash and uninstall of the background service. Also a simulated phone, a permanent fuzzer (`fuzz/`) and a weekly dependency check.
+
+### Security
+
+- Phone names and log text can no longer use Unicode direction controls to disguise what a line says.
+
+### Fixed
+
+- A stop, or a phone plugged back in, while a session was ending is acted on at once. It could wait out the retry delay of 2 to 60 s.
+- `status` works again after its file was removed while waiting for a phone.
+- A log file that was deleted or moved is created again, instead of the log growing unseen.
+- `install` refuses while a foreground run is active even if the service is already installed, and gives the old service up to 30 s to stop.
+- `devices --json` prints JSON when USB cannot be read.
+- Unplugging during the DHCP check is no longer reported as tethering being off.
+- The log says which `adb` was refused and why, and the `adb` server no longer keeps the folder you started from busy.
+- `install.sh` checks for Rust, the Xcode Command Line Tools and a way to ask for the password before it downloads and builds, does not depend on GitHub's rate-limited API, and gives up on a stalled download.
+- `bench.sh` rejects runs that did not go through the phone.
+- Website: install commands are no longer cut off, and copy buttons have their styling back.
+
+### Changed
+
+- A phone that becomes ready late is noticed up to 3 s sooner: the DHCP check is repeated every second instead of every 4 s.
+- `bench.sh` downloads three times and reports medians.
+- README and FAQ are shorter and start with installing and troubleshooting.
+
 ## [0.3.0] - 2026-12-23
 
 Checked by unit tests, fuzzing of every parser that reads phone data, and macOS CI. **This version has not been tried with a real phone yet.** If it misbehaves, please [report it](https://github.com/frosty-universe/usb-android-tethering/issues) and go back to v0.2.1.
