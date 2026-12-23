@@ -527,7 +527,8 @@ fn scrub(line: &str) -> String {
         } else {
             "_".into()
         };
-        if !word.is_empty() && !(word == "_" && out.last().is_some_and(|l| l == "_")) {
+        let repeated = word == "_" && out.last().is_some_and(|l| l == "_");
+        if !word.is_empty() && !repeated {
             out.push(word);
         }
     }
