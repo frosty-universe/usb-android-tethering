@@ -10,11 +10,11 @@ What the program itself controls, and what this document tracks, is **cost**: th
 
 ## Methodology
 
-Run `scripts/bench.sh [label] [bytes]` against an online tether. It needs no root, but it does need `pgrep`, `stat`, `top`, `curl` and `python3` (for reading the status JSON). `label` is free text in the header (default `bench`); `bytes` is the download size (default 30000000). The script exits with an error if no running instance or no readable status file is found, or if the test download fails.
+Run `scripts/bench.sh [label] [bytes]` against an online tether. It needs no root, but it does need `zsh`, `ps`, `stat`, `top`, `curl` and `python3` (for reading the status JSON). `label` is free text in the header (default `bench`); `bytes` is the download size (default 30000000). The script exits with an error if the status file does not name a live, online tether, or if the test download fails.
 
 What the script measures, exactly:
 
-- **CPU time** comes from `ps -o time=` for the tether process (not the crash guard), parsed from `[[dd-]hh:]mm:ss`.
+- **CPU time** comes from `ps -o time=` for the daemon whose `pid` is in the status file, parsed from `[[dd-]hh:]mm:ss`.
 - **Bytes carried** come from the tether's own counters: `traffic.rx_bytes + traffic.tx_bytes` in `/var/run/usb-android-tethering.json`, read with `python3`.
 - **Both are sampled at the same instant**, right after the status file is rewritten. The script waits up to 7 s for the file's mtime to change, then reads CPU time, counters and wall-clock time together. The status file is rewritten at most every 5 s while online, and only when its contents change.
 - **Load** is a download of `bytes` from `https://speed.cloudflare.com/__down?bytes=N`, with a 180 s timeout, discarded entirely if it fails.

@@ -38,7 +38,7 @@ brew install frosty-universe/usb-android-tethering/usb-android-tethering
 sudo usb-android-tethering install
 ```
 
-The tap builds the tagged source locally. `brew upgrade` updates it. `brew services` is not used because the daemon owns a root launchd job.
+The tap builds the tagged source locally. To update, run `brew upgrade`, then `sudo usb-android-tethering install` again: the service runs its own copy of the binary. `brew services` is not used because the daemon owns a root launchd job.
 
 ### Source installer
 
@@ -48,12 +48,13 @@ Requires Rust 1.88+:
 curl -fsSL https://raw.githubusercontent.com/frosty-universe/usb-android-tethering/main/install.sh | sh
 ```
 
-The script builds the tagged source locally. Releases attach no prebuilt executable.
+The script builds the tagged source locally. Releases attach no prebuilt executable. It installs to `/Library/PrivilegedHelperTools`, which is not on your `PATH`, so call the command as `/Library/PrivilegedHelperTools/usb-android-tethering`.
 
-Uninstall either installation:
+Uninstall:
 
 ```sh
-sudo usb-android-tethering uninstall --purge
+sudo usb-android-tethering uninstall --purge              # Homebrew
+sudo /Library/PrivilegedHelperTools/usb-android-tethering uninstall --purge   # source installer
 ```
 
 ## Connect
@@ -63,7 +64,7 @@ sudo usb-android-tethering uninstall --purge
 3. Check the link:
 
 ```sh
-usb-android-tethering status
+usb-android-tethering status   # source installer: /Library/PrivilegedHelperTools/usb-android-tethering status
 ```
 
 The service appears as **USB Android Tethering** in **System Settings → Network**. macOS falls back to Wi-Fi when the phone is unplugged.
@@ -128,7 +129,7 @@ Hardware testing requires a tether-capable Android phone. See [CONTRIBUTING.md](
 
 ## Security
 
-The daemon requires root only for network interfaces, BPF and system network preferences. It opens no listening sockets, contains no kernel code, and runs optional `adb` as the logged-in user.
+The daemon requires root only for network interfaces, BPF and system network preferences. It opens no listening sockets (the `adb` server, if used, listens on localhost), contains no kernel code, and runs optional `adb` as the logged-in user.
 
 Read [SECURITY.md](SECURITY.md) before installing. Report vulnerabilities privately using the instructions there.
 

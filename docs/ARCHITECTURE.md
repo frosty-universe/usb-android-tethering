@@ -6,6 +6,7 @@ This document describes how `usb-android-tethering` works internally, the invari
 - [Data path](#data-path)
 - [Threads and processes](#threads-and-processes)
 - [Session lifecycle](#session-lifecycle)
+- [Automatic tethering switch (adb)](#automatic-tethering-switch-adb)
 - [Invariants](#invariants)
 - [Supported protocols](#supported-protocols)
 - [Protocol notes (RNDIS)](#protocol-notes-rndis)
@@ -32,7 +33,7 @@ The program is a USB network *host* in userspace. It speaks the phone's tetherin
 
 ### Phone → Mac (receive)
 
-1. `usbio::RxRing` keeps **8 bulk-IN transfers** permanently queued with libusb, so the phone never waits for a free buffer. The buffer size is the protocol's: 16 KiB for RNDIS (`HOST_MAX_TRANSFER`), the NTB input size for NCM (capped at 16 KiB), and 2 KiB for ECM.
+1. `usbio::RxRing` keeps **8 bulk-IN transfers** permanently queued with libusb, so the phone never waits for a free buffer. The buffer size is the protocol's: 16 KiB for RNDIS (`HOST_MAX_TRANSFER`); the NTB input size for NCM (at most 16 KiB if the phone accepts `SET_NTB_INPUT_SIZE`, otherwise what it advertises, up to 64 KiB); and 1,518 bytes for ECM (header, 1500-byte MTU and 4 spare).
 2. On completion, the libusb event thread calls `Link::on_phone_transfer`, which splits the transfer into Ethernet frames with the protocol's parser (`rndis::parse_packets`, `ncm::parse_ntb`, or one frame per transfer for ECM) and handles each frame:
    - frames that aren't IPv4 or ARP are dropped. Unicast frames with a wrong destination MAC are rewritten to ours (a point-to-point link; Linux applies the same fix for ZTE devices);
    - before the NIC exists, the only consumer is the DHCP readiness client, which is handed UDP port 68 payloads and drops everything else;
@@ -56,7 +57,7 @@ The program is a USB network *host* in userspace. It speaks the phone's tetherin
 | ctrlc handler | signal | Sets the stop flag, wakes waiters |
 | `__guard` (separate process) | kqueue `EVFILT_PROC/NOTE_EXIT` | Cleans up if the main process dies uncleanly |
 
-No thread wakes on a timer while the link is idle, apart from the 5 s supervision tick.
+While online and idle, the timers are the 5 s supervision tick (with a configuration check every 30 s), the 30 s timeout that requeues idle receive transfers, and the event thread's 60 s backstop. `nic-tx` has none.
 
 ## Session lifecycle
 
@@ -83,6 +84,14 @@ No thread wakes on a timer while the link is idle, apart from the 5 s supervisio
 4. Remove the network service (foreground mode only).
 5. Drop the `Link`: release the USB interfaces, close the handle, destroy the `feth` pair.
 
+## Automatic tethering switch (adb)
+
+While no phone can be driven, `tether::run` looks for Android phones with tethering off and USB debugging on, and `adb.rs` asks each to switch with `svc usb setFunctions` (Android 9 or later). `--no-adb` turns this off.
+
+- The function that last worked for that phone is tried first. Otherwise `rndis` is chosen three times out of four, and `ncm` the fourth.
+- An attempt skipped because adb is not ready (not listed as a device yet) does not count, and is retried after about 2 s. Attempts that reach the phone are at least 20 s apart.
+- `adb` never runs as root (see [SECURITY.md](../SECURITY.md)).
+
 ## Invariants
 
 1. **A transfer is never freed while libusb owns it.** `RxRing` and `TxPool` count in-flight transfers, and their `Drop` cancels everything and waits for every callback. If that doesn't finish within 3 s, the memory is intentionally leaked rather than freed.
@@ -100,7 +109,7 @@ No thread wakes on a timer while the link is idle, apart from the 5 s supervisio
 7. **Only IPv4 and ARP cross the bridge,** in both directions. Receive filters in userspace; transmit filters in the kernel.
 8. **The link goes up last.** `feth7070` is created *down* and brought up only after both data directions are wired and the network service exists. macOS starts DHCP the instant the link comes up, and a reply arriving before the receive path is attached would be lost. That would leave macOS on a self-assigned `169.254.x.x` address with a long retry backoff.
 9. **Link-local is not "online".** A `169.254/16` address means DHCP failed. Setup waits for a real address, and restarts DHCP by bouncing the link after 10 s (40 s budget). Supervision does the same if the address is later lost.
-10. **Never take a phone from a native driver.** NCM/ECM phones are left alone for a 4 s grace period after they appear, and are used only if macOS's driver hasn't claimed them (`kernel_driver_active`). Their interfaces are never detached. Only RNDIS, which no macOS driver implements, may detach an accidentally matched class driver.
+10. **Never take a phone from a native driver.** NCM/ECM phones are left alone for a 4 s grace period after they appear, and are used only if macOS's driver hasn't claimed them (`kernel_driver_active`). Their interfaces are never detached. Only RNDIS, which no macOS driver implements, may detach an accidentally matched class driver. (A [stalled NCM phone](#protocol-notes-cdc-ncm-and-cdc-ecm) is switched to RNDIS over adb, not taken from the driver.)
 
 ## Supported protocols
 
@@ -121,7 +130,7 @@ In all cases the data interface is the one named by the CDC Union functional des
 | `INITIALIZE_CMPLT` layout | status @12, MaxPacketsPerTransfer **@32**, MaxTransferSize **@36**, PacketAlignmentFactor **@40** (2ⁿ). Covered by a unit test. |
 | Data messages | `REMOTE_NDIS_PACKET_MSG`: 44-byte header, DataOffset relative to byte 8. Several per transfer, each aligned to the device's factor. |
 | Zero-length packets | A transfer whose length is a multiple of the bulk max packet size would need a ZLP. Instead, the last message's `MessageLength` grows by one padding byte. |
-| Interface classes | Control `E0/01/03` (Android), `02/02/FF` (Windows-style) or `EF/04/01`, plus CDC-Data `0A` with bulk IN and OUT |
+| Interface classes | Control `E0/01/03` (Android), `02/02/FF` (Windows-style), `EF/04/01` or `EF/01/01`, plus CDC-Data `0A` with bulk IN and OUT |
 | Packet filter | Linux's default (`DIRECTED | BROADCAST | ALL_MULTICAST | PROMISCUOUS`), falling back to narrower filters if a phone rejects it |
 | Example (Samsung) | Accepts 15 frames / 23,700 B per transfer, alignment 16 |
 
@@ -130,10 +139,12 @@ In all cases the data interface is the one named by the CDC Union functional des
 | Item | Detail |
 |---|---|
 | Activation | Data interface to alt setting 0, configure, then the alt setting with the bulk endpoints (the CDC reset sequence) |
-| NCM parameters | `GET_NTB_PARAMETERS` (mandatory); `SET_NTB_INPUT_SIZE` to 16 KiB and `SET_ETHERNET_PACKET_FILTER` (best effort) |
+| NCM parameters | `GET_NTB_PARAMETERS` (mandatory); `SET_NTB_INPUT_SIZE` to at most 16 KiB and `SET_ETHERNET_PACKET_FILTER` (best effort) |
 | NCM transmit | NTB16 with up to 32 datagrams (or the phone's `wNtbOutMaxDatagrams`), each placed at `offset % wNdpOutDivisor == wNdpOutPayloadRemainder`, and the NDP16 aligned to `wNdpOutAlignment` |
 | NCM receive | Follows the NDP chain (bounded, to defeat loops); `NCM1` datagrams have their 4-byte CRC stripped |
 | ECM | Raw frames. A frame ending on a max-packet boundary gets one pad byte instead of a zero-length packet, as Linux usbnet does. |
+
+**Stalled native driver.** If macOS claims an NCM phone but creates no network interface within about 15 s, the tool reports the phone as stalled and, with USB debugging on, switches it to RNDIS over adb. This path has not been verified on hardware.
 
 ## macOS integration
 
