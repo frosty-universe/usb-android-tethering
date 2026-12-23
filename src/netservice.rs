@@ -211,8 +211,10 @@ fn install_script(ifname: &str, set: &str, order: &[String]) -> String {
     )
 }
 
-pub fn exists() -> bool {
-    service_ids().is_ok_and(|ids| ids.iter().any(|id| id == SERVICE_ID))
+/// Whether the service is in the preferences. An `Err` means scutil could not say, which
+/// callers must not read as "missing": re-creating a live service would drop the connection.
+pub fn exists() -> Result<bool> {
+    Ok(service_ids()?.iter().any(|id| id == SERVICE_ID))
 }
 
 fn install_once(ifname: &str, first: bool) -> Result<()> {
@@ -233,14 +235,14 @@ fn install_once(ifname: &str, first: bool) -> Result<()> {
 /// macOS (and VPN clients) prefer it over Wi-Fi.
 pub fn install(ifname: &str, first: bool) -> Result<()> {
     let ifname = checked_ifname(ifname)?;
-    if exists() {
+    if exists()? {
         remove().context("remove the previous network service first")?;
     }
     let mut last = None;
     // A commit fails if System Settings (or another tool) changed the prefs concurrently.
     for _ in 0..3 {
         match install_once(ifname, first) {
-            Ok(()) if exists() => return Ok(()),
+            Ok(()) if exists()? => return Ok(()),
             Ok(()) => {
                 last = Some(anyhow::anyhow!(
                     "the service was not listed after the commit"
@@ -275,14 +277,14 @@ fn remove_once() -> Result<()> {
 
 /// Removes the service from every network location. Returns true if it existed.
 pub fn remove() -> Result<bool> {
-    if !exists() {
+    if !exists()? {
         return Ok(false);
     }
     let mut last = None;
     // Retried: the crash guard and `uninstall` may race, and a commit fails on stale prefs.
     for _ in 0..3 {
         match remove_once() {
-            Ok(()) if !exists() => return Ok(true),
+            Ok(()) if !exists()? => return Ok(true),
             Ok(()) => {
                 last = Some(anyhow::anyhow!(
                     "the service is still listed after the commit"

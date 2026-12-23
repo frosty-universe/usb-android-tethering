@@ -158,12 +158,27 @@ fn adb(bin: &Path, serial: &str, args: &[&str]) -> Option<String> {
     Some(String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr))
 }
 
-/// Tries to turn on USB tethering on the phone with this serial. Returns true if requested.
+/// What one attempt to switch on tethering came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// The `svc usb setFunctions` command reached the phone.
+    Sent,
+    /// The phone answered but rejected the command.
+    Refused,
+    /// adb does not list the phone as ready yet (common right after plugging in).
+    NotReady,
+    /// The user has not allowed USB debugging from this Mac.
+    Unauthorized,
+    /// No adb binary that is safe to run was found.
+    NoAdb,
+}
+
+/// Tries to turn on USB tethering on the phone with this serial.
 /// `function` is the USB gadget function to select: `rndis` or `ncm`.
-pub fn enable_tethering(serial: &str, function: &str) -> bool {
+pub fn enable_tethering(serial: &str, function: &str) -> Outcome {
     let Some(bin) = find() else {
         debug!("no trusted adb found; automatic tethering switch unavailable");
-        return false;
+        return Outcome::NoAdb;
     };
     let state = adb(&bin, serial, &["get-state"]).map(|o| parse_state(&o));
     match state {
@@ -172,11 +187,11 @@ pub fn enable_tethering(serial: &str, function: &str) -> bool {
             warn!(
                 "allow USB debugging on the phone (tap \"Allow\" on the prompt) so tethering can switch on automatically"
             );
-            return false;
+            return Outcome::Unauthorized;
         }
         other => {
             debug!("adb state for {serial}: {other:?}");
-            return false;
+            return Outcome::NotReady;
         }
     }
     info!("switching on USB tethering on the phone via adb ({function})…");
@@ -187,14 +202,14 @@ pub fn enable_tethering(serial: &str, function: &str) -> bool {
         serial,
         &["shell", "svc", "usb", "setFunctions", function],
     ) {
-        Some(out) if out.trim().is_empty() => true,
+        Some(out) if out.trim().is_empty() => Outcome::Sent,
         Some(out) => {
             warn!("phone refused to switch on tethering: {}", out.trim());
-            false
+            Outcome::Refused
         }
         None => {
             // The phone drops the adb connection while switching USB modes; that's expected.
-            true
+            Outcome::Sent
         }
     }
 }

@@ -374,6 +374,9 @@ pub struct Device {
     pub framing: Framing,
     /// Host-side MAC address to use (what the phone sends to).
     pub mac: [u8; 6],
+    /// USB serial number (empty if the phone reports none); adb uses the same one.
+    #[allow(dead_code)] // contract placeholder
+    pub serial: String,
     /// Buffer for the synchronous send path (setup traffic before the async pool exists).
     tx: Mutex<Vec<u8>>,
 }
@@ -454,6 +457,7 @@ impl Device {
                 ep_out: f.ep_out,
                 framing,
                 mac,
+                serial,
                 tx: Mutex::new(vec![0; framing.tx_buf_len()]),
             }),
             Err(e) => {
@@ -534,7 +538,20 @@ impl Drop for Device {
 
 // Phones we can't (or needn't) drive, with advice
 
+/// How far macOS's own driver got with an NCM/ECM phone.
+#[allow(dead_code)] // contract placeholder
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeStatus {
+    /// Still inside the grace period, or it cannot be determined.
+    Pending,
+    /// macOS created a network interface for the phone.
+    Working,
+    /// macOS holds the phone but never created a network interface: no connectivity.
+    Stalled,
+}
+
 /// A phone that is attached but not tethering through this tool right now.
+#[allow(dead_code)] // contract placeholder
 pub enum Hint {
     /// Android phone in MTP/charging/ADB mode: USB tethering is switched off.
     /// `adb_serial` is set when USB debugging is on, so tethering can be switched on remotely.
@@ -544,11 +561,14 @@ pub enum Hint {
         brand: &'static str,
         adb_serial: Option<String>,
     },
-    /// Phone tethering over CDC-NCM/ECM that macOS's native driver has claimed.
+    /// Phone tethering over CDC-NCM/ECM that this tool leaves to macOS's native driver.
     Native {
         vid: u16,
         pid: u16,
         protocol: Protocol,
+        status: NativeStatus,
+        /// Set when USB debugging is on, so the phone can be switched to RNDIS if needed.
+        adb_serial: Option<String>,
     },
     /// iPhone/iPad: Personal Hotspot over USB is built into macOS.
     Apple { pid: u16 },
@@ -572,7 +592,9 @@ impl Hint {
                     ""
                 }
             ),
-            Hint::Native { vid, pid, protocol } => format!(
+            Hint::Native {
+                vid, pid, protocol, ..
+            } => format!(
                 "phone {vid:04x}:{pid:04x} tethers over {}, which macOS is handling natively — nothing to do",
                 protocol.name()
             ),
@@ -684,7 +706,13 @@ pub fn hints() -> Vec<Hint> {
             .find_map(|&(c, s, p)| Protocol::of_control(c, s, p))
         {
             if protocol != Protocol::Rndis {
-                out.push(Hint::Native { vid, pid, protocol });
+                out.push(Hint::Native {
+                    vid,
+                    pid,
+                    protocol,
+                    status: NativeStatus::Pending,
+                    adb_serial: None,
+                });
             }
             continue;
         }

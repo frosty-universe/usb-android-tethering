@@ -283,7 +283,7 @@ fn session(found: &usbnet::Found, opts: &Options) -> Result<()> {
         if launchd::is_installed() {
             // Background mode keeps the service permanently, like a USB Ethernet adapter's,
             // so VPN clients already know it before the phone connects.
-            if !netservice::exists() {
+            if !netservice::exists()? {
                 netservice::install(&nic.host, !opts.no_primary)?;
             }
         } else {
@@ -358,7 +358,7 @@ fn session(found: &usbnet::Found, opts: &Options) -> Result<()> {
                     }
                 }
                 // Self-heal: someone deleted the service in System Settings while connected.
-                if !netservice::exists() {
+                if matches!(netservice::exists(), Ok(false)) {
                     warn!(
                         "network service \"{}\" disappeared; re-creating it",
                         netservice::SERVICE_NAME
@@ -414,7 +414,7 @@ fn session(found: &usbnet::Found, opts: &Options) -> Result<()> {
         let _ = t.join();
     }
     drop(rx);
-    if (service_created || (!launchd::is_installed() && netservice::exists()))
+    if (service_created || (!launchd::is_installed() && netservice::exists().unwrap_or(true)))
         && let Err(e) = netservice::remove()
     {
         error!(
@@ -458,8 +458,12 @@ fn try_adb(hints: &[usbnet::Hint], tried: &mut HashMap<String, (Instant, u32)>) 
             None => 0,
         };
         let function = if attempts % 2 == 0 { "rndis" } else { "ncm" };
-        tried.insert(serial.clone(), (Instant::now(), attempts + 1));
-        adb::enable_tethering(serial, function);
+        // Only a command the phone received uses up a turn of the alternation.
+        let sent = matches!(
+            adb::enable_tethering(serial, function),
+            adb::Outcome::Sent | adb::Outcome::Refused
+        );
+        tried.insert(serial.clone(), (Instant::now(), attempts + u32::from(sent)));
     }
 }
 
