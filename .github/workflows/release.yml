@@ -18,6 +18,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # nothing here pushes to this repository
 
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
@@ -66,8 +68,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
-            --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag
+          # A re-run after a failed tap update must get past an already published release.
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            echo "release $GITHUB_REF_NAME already exists"
+          else
+            gh release create "$GITHUB_REF_NAME" \
+              --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag
+          fi
 
       # Runs only when the secret exists, so a release never fails because the tap is unset.
       - name: Update the Homebrew tap
@@ -85,11 +92,12 @@ jobs:
           git -C "$tap" -c http.extraheader="$auth" pull --depth 1 origin main
           TAP_DIR="$tap" scripts/brew/update-tap.sh "$GITHUB_REF_NAME"
           TAP_DIR="$tap" scripts/brew/update-tap.sh --check "$GITHUB_REF_NAME"
-          if git -C "$tap" diff --quiet; then
+          # Stage first: a plain diff does not see a formula that is new to the tap.
+          git -C "$tap" add Formula/usb-android-tethering.rb
+          if git -C "$tap" diff --cached --quiet; then
             echo "tap formula already up to date"
             exit 0
           fi
-          git -C "$tap" add Formula/usb-android-tethering.rb
           git -C "$tap" \
             -c user.name="github-actions[bot]" \
             -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \

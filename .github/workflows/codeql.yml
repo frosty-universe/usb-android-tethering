@@ -26,6 +26,8 @@ jobs:
     steps:
       # Actions are pinned to commit SHAs (tag in the trailing comment).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # nothing here pushes to this repository
 
       # Rust is analysed without a build, so no toolchain or libusb is needed.
       - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
