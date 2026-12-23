@@ -77,6 +77,11 @@ class UsbAndroidTethering < Formula
   sha256 "$sha"
   license any_of: ["MIT", "Apache-2.0"]
 
+  livecheck do
+    url :stable
+    strategy :github_latest
+  end
+
   depends_on "rust" => :build
   depends_on :macos
 
@@ -95,7 +100,7 @@ class UsbAndroidTethering < Formula
 
       After "brew upgrade", run the install command again: the service runs its own copy.
 
-      Then enable USB tethering on the phone. Remove everything with:
+      Then enable USB tethering on the phone. Before "brew uninstall", remove the service with:
 
         sudo usb-android-tethering uninstall --purge
     EOS
