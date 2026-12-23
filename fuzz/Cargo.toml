@@ -1,0 +1,19 @@
+[package]
+name = "usb-android-tethering-fuzz"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+anyhow = "1.0.104"
+log = "0.4.35"
+
+# Its own workspace: never part of the published package or the driver's build.
+[workspace]
+
+[profile.release]
+overflow-checks = true
+debug-assertions = true
+debug = "line-tables-only"
