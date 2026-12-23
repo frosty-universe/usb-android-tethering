@@ -8,6 +8,7 @@
 
 mod adb;
 mod dhcp;
+mod diagnose;
 mod feth;
 mod guard;
 mod launchd;
@@ -16,6 +17,8 @@ mod ncm;
 mod net;
 mod netservice;
 mod rndis;
+#[cfg(test)]
+mod sim;
 mod state;
 mod tether;
 mod usbio;
@@ -163,6 +166,8 @@ enum Cmd {
     },
     /// Remove the network service and interface left behind by a crash (requires root)
     Cleanup,
+    /// Print a report about this Mac and the phone that is safe to paste into a bug report
+    Diagnose,
     #[command(name = "__guard", hide = true)]
     Guard { pid: u32 },
 }
@@ -524,6 +529,7 @@ fn main() -> ExitCode {
         }
         Cmd::Uninstall { purge } => cmd_uninstall(purge),
         Cmd::Cleanup => cmd_cleanup(),
+        Cmd::Diagnose => diagnose::run(),
         Cmd::Guard { pid } => {
             if !require_root("__guard") {
                 false
