@@ -17,7 +17,7 @@ body:
     id: version
     attributes:
       label: Version
-      description: Output of `usb-android-tethering --version` (or the commit hash)
+      description: Output of `usb-android-tethering --version`, or the commit hash. Installed with `install.sh`? Use `/Library/PrivilegedHelperTools/usb-android-tethering`.
     validations:
       required: true
   - type: input
@@ -49,15 +49,17 @@ body:
     id: diagnostics
     attributes:
       label: Diagnostics
-      description: Output of `usb-android-tethering devices --json` and `usb-android-tethering status --json`
-      render: json
+      description: |
+        Output of `usb-android-tethering diagnose`, a privacy-safe report. Run it with the phone attached.
+        If your version has no `diagnose`, paste `devices --json` and `status --json` instead.
+      render: text
   - type: textarea
     id: logs
     attributes:
       label: Logs
       description: |
         Attach `/var/log/usb-android-tethering.log`, or run in the foreground with `sudo usb-android-tethering run -vv`.
-        Remove anything you consider private (for example public IP addresses).
+        Remove serial numbers, IP addresses and anything else private first.
       render: text
   - type: input
     id: vpn

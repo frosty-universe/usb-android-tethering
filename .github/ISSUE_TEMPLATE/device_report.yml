@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Device reports are how the compatibility table grows. Run `usb-android-tethering devices --json` with the phone attached and tethering switched on.
+        Device reports are how the compatibility table grows. Run `usb-android-tethering diagnose` with the phone attached and tethering switched on.
   - type: dropdown
     id: result
     attributes:
@@ -34,8 +34,9 @@ body:
   - type: textarea
     id: devices
     attributes:
-      label: "`usb-android-tethering devices --json`"
-      render: json
+      label: "`usb-android-tethering diagnose`"
+      description: A privacy-safe report. If your version has no `diagnose`, paste `devices --json` instead.
+      render: text
     validations:
       required: true
   - type: textarea
@@ -43,8 +44,8 @@ body:
     attributes:
       label: Connection log
       description: |
-        The lines logged when the phone connects (run with `-v`), including "link up:" and "online".
-        `/var/log/usb-android-tethering.log` has the background service's log.
+        The lines logged when the phone connects, including "link up:" and "online". Add `-v` for more detail.
+        `/var/log/usb-android-tethering.log` has the background service's log. Remove serial numbers and IP addresses first.
       render: text
   - type: textarea
     id: notes

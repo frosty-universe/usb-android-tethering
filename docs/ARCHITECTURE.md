@@ -217,3 +217,5 @@ Configuration changes happen a handful of times per session, so the cost of a su
 | `state.rs` | Status file (atomic, write-on-change), instance lock |
 | `logging.rs` | Leveled logger, colour, file output, rotation |
 | `adb.rs` | Optional automatic tethering switch |
+| `diagnose.rs` | The privacy-safe report for bug reports |
+| `sim.rs` | A simulated phone, for tests only |
