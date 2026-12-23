@@ -13,7 +13,7 @@ use rusb::ffi::{self, constants::*};
 use rusb::{GlobalContext, Hotplug, HotplugBuilder, UsbContext};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Condvar, Mutex, Once};
 use std::time::{Duration, Instant};
 
@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 
 static CHANGES: Mutex<u64> = Mutex::new(0);
 static CHANGED: Condvar = Condvar::new();
+static EVENTS_RUNNING: AtomicBool = AtomicBool::new(false);
 
 /// Wakes anyone blocked in [`wait_for_change`] (USB change or shutdown request).
 pub fn wake() {
@@ -39,14 +40,32 @@ impl Hotplug<GlobalContext> for Notify {
     }
 }
 
+/// Asks macOS to keep the calling thread off the efficiency cores (no-op elsewhere).
+pub fn prefer_low_latency() {
+    #[cfg(target_os = "macos")]
+    {
+        // Declared here: the libc crate does not bind it.
+        unsafe extern "C" {
+            fn pthread_set_qos_class_self_np(class: u32, relative_priority: i32) -> i32;
+        }
+        const QOS_CLASS_USER_INTERACTIVE: u32 = 0x21;
+        // SAFETY: takes two integers and only changes the calling thread.
+        let rc = unsafe { pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0) };
+        if rc != 0 {
+            log::debug!("cannot raise thread QoS (error {rc})");
+        }
+    }
+}
+
 /// Starts the event thread and hotplug (idempotent). Returns whether hotplug is available.
 pub fn start() -> bool {
     static ONCE: Once = Once::new();
     static HOTPLUG: AtomicBool = AtomicBool::new(false);
     ONCE.call_once(|| {
-        std::thread::Builder::new()
+        let running = std::thread::Builder::new()
             .name("usb-events".into())
             .spawn(|| {
+                prefer_low_latency();
                 loop {
                     // Blocks until a completion or hotplug event; the timeout is only a backstop.
                     if GlobalContext::default()
@@ -59,8 +78,11 @@ pub fn start() -> bool {
                 }
             })
             .map_err(|e| log::error!("cannot start USB event thread: {e}"))
-            .ok();
-        let ok = rusb::has_hotplug()
+            .is_ok();
+        EVENTS_RUNNING.store(running, Ordering::Release);
+        // Without the thread nothing delivers hotplug events, so the caller must poll.
+        let ok = running
+            && rusb::has_hotplug()
             && HotplugBuilder::new()
                 .enumerate(false)
                 .register(GlobalContext::default(), Box::new(Notify))
@@ -70,6 +92,16 @@ pub fn start() -> bool {
         HOTPLUG.store(ok, Ordering::Release);
     });
     HOTPLUG.load(Ordering::Acquire)
+}
+
+/// Transfers only complete on the event thread; queuing them without it would leak each session.
+fn require_events() -> Result<()> {
+    start();
+    anyhow::ensure!(
+        EVENTS_RUNNING.load(Ordering::Acquire),
+        "USB event thread is not running"
+    );
+    Ok(())
 }
 
 /// Blocks until a USB device arrives or leaves, [`wake`] is called, or `timeout` passes.
@@ -115,7 +147,7 @@ fn check_geometry(count: usize, size: usize) -> Result<()> {
 /// leaves every transfer queued forever: no completion, no error, and no resubmission, so a
 /// wedged endpoint is never recovered. The timeout only bounds how long that goes unnoticed.
 /// Generous, because an idle link legitimately sends nothing for many seconds; libusb reports
-/// `LIBUSB_TRANSFER_TIMED_OUT`, which [`rx_done`] treats as idle and requeues.
+/// `LIBUSB_TRANSFER_TIMED_OUT`, which [`rx_done`] requeues.
 const RX_TIMEOUT_MS: u32 = 30_000;
 
 /// Allocates `count` bulk transfers with `size`-byte buffers on `ep`. `timeout_ms` 0 = forever.
@@ -185,6 +217,8 @@ struct RxShared {
     inflight: AtomicUsize,
     on_data: OnData,
     on_fatal: Fatal,
+    /// Cancelled or overflowed completions since the last one that made progress.
+    barren: AtomicUsize,
 }
 
 /// Keeps `count` bulk-IN transfers queued; every completed buffer goes to `on_data` (called on
@@ -201,9 +235,9 @@ unsafe impl Send for RxRing {}
 /// What a completed receive transfer means for the ring.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RxOutcome {
-    /// Data (possibly none) arrived; deliver it and requeue.
+    /// Data (possibly none) arrived; requeue.
     Data,
-    /// Nothing usable but the link is fine (cancelled, oversized burst): drop and requeue.
+    /// Idle, cancelled or oversized burst: the link is fine, requeue.
     Requeue,
     /// A real error: report it and stop.
     Fail,
@@ -213,31 +247,54 @@ fn rx_outcome(status: i32) -> RxOutcome {
     match status {
         LIBUSB_TRANSFER_COMPLETED => RxOutcome::Data,
         // An idle link: the transfer expired with the phone silent. Requeue it, which is what
-        // recovers a stalled endpoint. Any bytes that did arrive are dropped; RNDIS is
-        // packet-framed and the parser discards a truncated tail, so nothing usable is lost.
+        // recovers a stalled endpoint.
         LIBUSB_TRANSFER_TIMED_OUT => RxOutcome::Requeue,
         LIBUSB_TRANSFER_CANCELLED | LIBUSB_TRANSFER_OVERFLOW => RxOutcome::Requeue,
         _ => RxOutcome::Fail,
     }
 }
 
+/// Bytes worth delivering. A timed-out transfer can hold whole packets, and the parsers
+/// ignore a truncated tail.
+fn rx_payload(status: i32, actual: i32, capacity: i32) -> usize {
+    match status {
+        LIBUSB_TRANSFER_COMPLETED | LIBUSB_TRANSFER_TIMED_OUT => rx_len(actual, capacity),
+        _ => 0,
+    }
+}
+
+/// Far above one abort of the whole ring or a run of oversized bursts.
+const MAX_BARREN: usize = 128;
+
+/// True once requeuing has stopped achieving anything: an endpoint that completes every
+/// transfer at once with no data would otherwise spin the event thread.
+fn rx_stuck(status: i32, barren: &AtomicUsize) -> bool {
+    // Relaxed: libusb runs callbacks one at a time, under its event lock.
+    if matches!(status, LIBUSB_TRANSFER_CANCELLED | LIBUSB_TRANSFER_OVERFLOW) {
+        barren.fetch_add(1, Ordering::Relaxed) + 1 >= MAX_BARREN
+    } else {
+        barren.store(0, Ordering::Relaxed);
+        false
+    }
+}
+
 extern "system" fn rx_done(t: *mut ffi::libusb_transfer) {
     unsafe {
         let sh = &*((*t).user_data as *const RxShared);
-        match rx_outcome((*t).status) {
-            RxOutcome::Data => {
-                let data = std::slice::from_raw_parts(
-                    (*t).buffer,
-                    rx_len((*t).actual_length, (*t).length),
-                );
-                (sh.on_data)(data);
-            }
-            RxOutcome::Requeue => {}
-            RxOutcome::Fail => {
-                if !sh.stopping.swap(true, Ordering::AcqRel) {
-                    (sh.on_fatal)(status_name((*t).status));
-                }
-            }
+        let status = (*t).status;
+        let n = rx_payload(status, (*t).actual_length, (*t).length);
+        if n > 0 {
+            (sh.on_data)(std::slice::from_raw_parts((*t).buffer, n));
+        }
+        let stuck = rx_stuck(status, &sh.barren);
+        if (stuck || rx_outcome(status) == RxOutcome::Fail)
+            && !sh.stopping.swap(true, Ordering::AcqRel)
+        {
+            (sh.on_fatal)(if stuck {
+                "USB receive keeps completing without data"
+            } else {
+                status_name(status)
+            });
         }
         if !sh.stopping.load(Ordering::Acquire) {
             let rc = ffi::libusb_submit_transfer(t);
@@ -266,12 +323,13 @@ impl RxRing {
         on_data: impl Fn(&[u8]) + Send + Sync + 'static,
         on_fatal: impl Fn(&str) + Send + Sync + 'static,
     ) -> Result<Self> {
-        start();
+        require_events()?;
         let shared = Arc::new(RxShared {
             stopping: AtomicBool::new(false),
             inflight: AtomicUsize::new(0),
             on_data: Box::new(on_data),
             on_fatal: Box::new(on_fatal),
+            barren: AtomicUsize::new(0),
         });
         let ud = Arc::as_ptr(&shared) as *mut c_void;
         let (ts, bufs) = unsafe { alloc(handle, ep, count, size, RX_TIMEOUT_MS, rx_done, ud)? };
@@ -310,8 +368,16 @@ impl Drop for RxRing {
 struct TxShared {
     stopping: AtomicBool,
     inflight: AtomicUsize,
-    free: Mutex<Sender<usize>>,
+    /// Preallocated to hold every transfer, so returning one neither blocks nor allocates.
+    free: SyncSender<usize>,
     on_fatal: Fatal,
+}
+
+impl TxShared {
+    fn give_back(&self, t: *mut ffi::libusb_transfer) {
+        // try_send: the event thread must never block. It only fails once the pool is gone.
+        let _ = self.free.try_send(t as usize);
+    }
 }
 
 /// A pool of bulk-OUT transfers. [`TxPool::send`] fills a free one and submits it without
@@ -336,11 +402,7 @@ extern "system" fn tx_done(t: *mut ffi::libusb_transfer) {
         {
             (sh.on_fatal)(status_name(s));
         }
-        let _ = sh
-            .free
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .send(t as usize);
+        sh.give_back(t);
         sh.inflight.fetch_sub(1, Ordering::AcqRel);
     }
 }
@@ -353,18 +415,19 @@ impl TxPool {
         size: usize,
         on_fatal: impl Fn(&str) + Send + Sync + 'static,
     ) -> Result<Self> {
-        start();
-        let (tx, rx) = mpsc::channel();
+        require_events()?;
+        check_geometry(count, size)?;
+        let (tx, rx) = mpsc::sync_channel(count);
         let shared = Arc::new(TxShared {
             stopping: AtomicBool::new(false),
             inflight: AtomicUsize::new(0),
-            free: Mutex::new(tx.clone()),
+            free: tx,
             on_fatal: Box::new(on_fatal),
         });
         let ud = Arc::as_ptr(&shared) as *mut c_void;
         let (ts, bufs) = unsafe { alloc(handle, ep, count, size, 0, tx_done, ud)? };
         for &t in &ts {
-            let _ = tx.send(t as usize);
+            shared.give_back(t);
         }
         Ok(TxPool {
             shared,
@@ -388,12 +451,7 @@ impl TxPool {
         let buf = unsafe { std::slice::from_raw_parts_mut((*t).buffer, self.size) };
         let n = fill(buf).min(self.size);
         if n == 0 {
-            let _ = self
-                .shared
-                .free
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .send(t as usize);
+            self.shared.give_back(t);
             return Ok(());
         }
         unsafe { (*t).length = n as i32 };
@@ -401,12 +459,7 @@ impl TxPool {
         let rc = unsafe { ffi::libusb_submit_transfer(t) };
         if rc != 0 {
             self.shared.inflight.fetch_sub(1, Ordering::AcqRel);
-            let _ = self
-                .shared
-                .free
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .send(t as usize);
+            self.shared.give_back(t);
             bail!("USB transmit failed (libusb error {rc})");
         }
         Ok(())
@@ -462,6 +515,36 @@ mod tests {
         assert_eq!(rx_outcome(LIBUSB_TRANSFER_NO_DEVICE), RxOutcome::Fail);
         assert_eq!(rx_outcome(LIBUSB_TRANSFER_STALL), RxOutcome::Fail);
         assert_eq!(rx_outcome(LIBUSB_TRANSFER_ERROR), RxOutcome::Fail);
+    }
+
+    #[test]
+    fn timed_out_transfer_delivers_what_arrived() {
+        assert_eq!(rx_payload(LIBUSB_TRANSFER_TIMED_OUT, 512, 1024), 512);
+        assert_eq!(rx_payload(LIBUSB_TRANSFER_TIMED_OUT, 0, 1024), 0);
+        assert_eq!(rx_payload(LIBUSB_TRANSFER_COMPLETED, 2048, 1024), 1024);
+        assert_eq!(rx_payload(LIBUSB_TRANSFER_CANCELLED, 512, 1024), 0);
+        assert_eq!(rx_payload(LIBUSB_TRANSFER_OVERFLOW, 512, 1024), 0);
+        assert_eq!(rx_payload(LIBUSB_TRANSFER_ERROR, 512, 1024), 0);
+    }
+
+    #[test]
+    fn endless_barren_completions_are_bounded() {
+        for status in [LIBUSB_TRANSFER_CANCELLED, LIBUSB_TRANSFER_OVERFLOW] {
+            let barren = AtomicUsize::new(0);
+            for _ in 1..MAX_BARREN {
+                assert!(!rx_stuck(status, &barren));
+            }
+            assert!(rx_stuck(status, &barren));
+        }
+    }
+
+    #[test]
+    fn progress_resets_the_barren_count() {
+        for progress in [LIBUSB_TRANSFER_COMPLETED, LIBUSB_TRANSFER_TIMED_OUT] {
+            let barren = AtomicUsize::new(MAX_BARREN - 1);
+            assert!(!rx_stuck(progress, &barren));
+            assert!(!rx_stuck(LIBUSB_TRANSFER_CANCELLED, &barren));
+        }
     }
 
     #[test]
