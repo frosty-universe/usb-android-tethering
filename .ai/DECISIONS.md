@@ -1,0 +1,11 @@
+# Decisions
+
+| Date | Decision | Why |
+|---|---|---|
+| 2026-12-23 | Switch a stalled NCM phone to RNDIS over adb instead of detaching the macOS driver | Keeps rule 1; detaching would fight the system driver |
+| 2026-12-23 | `rndis` gets three turns in four, then the last working function goes first | #12: the strict alternation kept landing on the function that stalls |
+| 2026-12-23 | Wait 15 s before calling an NCM phone stalled | Slow phones need time; a wrong switch would break a working link. Not tuned on hardware |
+| 2026-12-23 | Instance lock with `flock` | Released by the kernel however the process dies |
+| 2026-12-23 | Keep `scutil` subprocesses, now with time limits | Runs a few times per session; a CoreFoundation FFI adds unsafe code for no measured gain |
+| 2026-12-23 | Did not add a speculative read before `poll` on BPF | No measurement shows a benefit |
+| 2026-12-23 | No new dependencies | None were needed |
