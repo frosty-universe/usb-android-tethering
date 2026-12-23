@@ -14,7 +14,16 @@ const REQUEST: u8 = 3;
 const ACK: u8 = 5;
 const NAK: u8 = 6;
 const MAGIC: [u8; 4] = [99, 130, 83, 99];
-const REPLY_TIMEOUT: Duration = Duration::from_secs(4);
+/// No new DISCOVER is sent after this long without a lease.
+const BUDGET: Duration = Duration::from_secs(24);
+/// REQUESTs sent for one offer before going back to DISCOVER (RFC 2131 §4.4.1).
+const REQUEST_SENDS: u32 = 4;
+
+/// Wait after the `n`th send (from 0). Short at first: a phone that has only just switched
+/// tethering on often misses the first DISCOVER.
+fn retry_timeout(n: u32) -> Duration {
+    Duration::from_millis(500 << n.min(3))
+}
 
 #[derive(Clone, Debug)]
 pub struct Lease {
@@ -78,8 +87,12 @@ fn parse(p: &[u8], xid: u32) -> Option<Reply> {
             0 => i += 1,
             255 => break,
             code => {
-                let len = *p.get(i + 1)? as usize;
-                let val = p.get(i + 2..i + 2 + len)?;
+                // A truncated option ends the list; what came before it is still usable.
+                let Some(&len) = p.get(i + 1) else { break };
+                let len = usize::from(len);
+                let Some(val) = p.get(i + 2..i + 2 + len) else {
+                    break;
+                };
                 opts.insert(code, val.to_vec());
                 i += 2 + len;
             }
@@ -90,23 +103,6 @@ fn parse(p: &[u8], xid: u32) -> Option<Reply> {
         yiaddr: Ipv4Addr::new(p[16], p[17], p[18], p[19]),
         opts,
     })
-}
-
-fn wait(link: &Link, rx: &Receiver<Vec<u8>>, xid: u32, want: &[u8]) -> Option<Reply> {
-    let deadline = Instant::now() + REPLY_TIMEOUT;
-    while link.is_alive() {
-        let left = deadline.checked_duration_since(Instant::now())?;
-        match rx.recv_timeout(left.min(Duration::from_millis(250))) {
-            Ok(p) => {
-                if let Some(r) = parse(&p, xid).filter(|r| want.contains(&r.msg_type)) {
-                    return Some(r);
-                }
-            }
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return None,
-        }
-    }
-    None
 }
 
 fn addr(o: &HashMap<u8, Vec<u8>>, code: u8) -> Option<Ipv4Addr> {
@@ -136,7 +132,9 @@ fn lease_from(r: &Reply, fallback_server: Ipv4Addr) -> Result<Lease> {
         .opts
         .get(&26)
         .filter(|v| v.len() == 2)
-        .map(|v| u16::from_be_bytes([v[0], v[1]]));
+        .map(|v| u16::from_be_bytes([v[0], v[1]]))
+        // Below the RFC 2132 minimum it is noise; clamping it would cripple the link.
+        .filter(|&mtu| mtu >= 68);
     Ok(Lease {
         ip: r.yiaddr,
         mask: addr(&r.opts, 1).unwrap_or(Ipv4Addr::new(255, 255, 255, 0)),
@@ -146,52 +144,129 @@ fn lease_from(r: &Reply, fallback_server: Ipv4Addr) -> Result<Lease> {
     })
 }
 
+struct Offer {
+    ip: Ipv4Addr,
+    server: Option<Ipv4Addr>,
+}
+
+/// What to do after a datagram from the phone.
+enum Step {
+    Wait,
+    SendNow,
+    Done(Result<Lease>),
+}
+
+/// The DISCOVER → OFFER → REQUEST → ACK exchange, free of I/O.
+struct Client {
+    mac: [u8; 6],
+    /// Kept across retransmissions so a slow reply still counts; changed on every restart so a
+    /// late ACK or NAK can't answer a newer REQUEST.
+    xid: u32,
+    /// `Some` while requesting that offer.
+    offer: Option<Offer>,
+    sends: u32,
+}
+
+impl Client {
+    fn new(mac: [u8; 6], xid: u32) -> Self {
+        Client {
+            mac,
+            xid,
+            offer: None,
+            sends: 0,
+        }
+    }
+
+    fn restart(&mut self) {
+        self.offer = None;
+        self.xid = self.xid.wrapping_add(1);
+    }
+
+    /// The next message to broadcast and how long to wait for its answer; `None` gives up.
+    fn transmit(&mut self, elapsed: Duration) -> Option<(Vec<u8>, Duration)> {
+        if self.offer.is_some() && self.sends >= REQUEST_SENDS {
+            self.restart();
+            self.sends = 0;
+        }
+        let (msg_type, extra) = match &self.offer {
+            None if elapsed >= BUDGET => return None,
+            None => (DISCOVER, Vec::new()),
+            Some(o) => {
+                let mut extra = vec![(50, o.ip.octets().to_vec())];
+                if let Some(server) = o.server {
+                    extra.push((54, server.octets().to_vec()));
+                }
+                (REQUEST, extra)
+            }
+        };
+        let timeout = retry_timeout(self.sends);
+        self.sends += 1;
+        let msg = build(msg_type, self.xid, self.mac, Ipv4Addr::UNSPECIFIED, &extra);
+        Some((msg, timeout))
+    }
+
+    fn receive(&mut self, p: &[u8]) -> Step {
+        let Some(r) = parse(p, self.xid) else {
+            return Step::Wait;
+        };
+        match (&self.offer, r.msg_type) {
+            (None, OFFER) => {
+                let server = addr(&r.opts, 54);
+                log::debug!(
+                    "DHCP offer {} from {}",
+                    r.yiaddr,
+                    server.unwrap_or(Ipv4Addr::UNSPECIFIED)
+                );
+                self.offer = Some(Offer {
+                    ip: r.yiaddr,
+                    server,
+                });
+                self.sends = 0;
+                Step::SendNow
+            }
+            (Some(o), ACK) => Step::Done(lease_from(&r, o.server.unwrap_or(Ipv4Addr::UNSPECIFIED))),
+            (Some(_), NAK) => {
+                log::debug!("DHCP NAK, restarting");
+                // The next DISCOVER waits out this timeout, so a refusing server isn't hammered.
+                self.restart();
+                Step::Wait
+            }
+            _ => Step::Wait,
+        }
+    }
+}
+
 fn broadcast(link: &Link, payload: &[u8]) -> Result<()> {
     let ip = net::udp_ipv4(Ipv4Addr::UNSPECIFIED, Ipv4Addr::BROADCAST, 68, 67, payload);
     link.dev
         .send_frame(&net::eth_frame(BROADCAST, link.mac, ETHERTYPE_IPV4, &ip))
 }
 
-fn drain(rx: &Receiver<Vec<u8>>) {
-    while rx.try_recv().is_ok() {}
-}
-
 /// DISCOVER → OFFER → REQUEST → ACK.
 pub fn acquire(link: &Link, rx: &Receiver<Vec<u8>>) -> Result<Lease> {
-    for attempt in 1..=6 {
-        if !link.is_alive() {
+    let mut client = Client::new(link.mac, unsafe { libc::arc4random() });
+    let started = Instant::now();
+    while link.is_alive() {
+        let Some((msg, timeout)) = client.transmit(started.elapsed()) else {
             break;
-        }
-        drain(rx);
-        let xid = unsafe { libc::arc4random() };
-        log::debug!("DHCP discover (attempt {attempt})");
-        broadcast(
-            link,
-            &build(DISCOVER, xid, link.mac, Ipv4Addr::UNSPECIFIED, &[]),
-        )?;
-        let Some(offer) = wait(link, rx, xid, &[OFFER]) else {
-            continue;
         };
-        let server = addr(&offer.opts, 54);
-        log::debug!(
-            "DHCP offer {} from {}",
-            offer.yiaddr,
-            server.unwrap_or(Ipv4Addr::UNSPECIFIED)
-        );
-        let mut extra = vec![(50, offer.yiaddr.octets().to_vec())];
-        if let Some(server) = server {
-            extra.push((54, server.octets().to_vec()));
-        }
-        broadcast(
-            link,
-            &build(REQUEST, xid, link.mac, Ipv4Addr::UNSPECIFIED, &extra),
-        )?;
-        match wait(link, rx, xid, &[ACK, NAK]) {
-            Some(r) if r.msg_type == ACK => {
-                return lease_from(&r, server.unwrap_or(Ipv4Addr::UNSPECIFIED));
+        log::debug!("DHCP send, waiting {timeout:?}");
+        broadcast(link, &msg)?;
+        let deadline = Instant::now() + timeout;
+        while link.is_alive() {
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                break;
+            };
+            // Nothing wakes the channel when the link dies, so look every 250 ms.
+            match rx.recv_timeout(left.min(Duration::from_millis(250))) {
+                Ok(p) => match client.receive(&p) {
+                    Step::Wait => {}
+                    Step::SendNow => break,
+                    Step::Done(lease) => return lease,
+                },
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => bail!("DHCP receive channel closed"),
             }
-            Some(_) => log::debug!("DHCP NAK, restarting"),
-            None => {}
         }
     }
     bail!("no DHCP lease from the phone (is USB tethering switched on?)")
@@ -222,5 +297,118 @@ mod tests {
             vec![Ipv4Addr::new(8, 8, 8, 8), Ipv4Addr::new(1, 1, 1, 1)]
         );
         assert!(parse(&p, xid + 1).is_none());
+    }
+
+    const MAC: [u8; 6] = [2, 0, 0, 0, 0, 1];
+    const PHONE: [u8; 4] = [192, 168, 42, 129];
+
+    fn reply(msg_type: u8, xid: u32, opts: &[u8]) -> Vec<u8> {
+        let mut p = build(msg_type, xid, MAC, Ipv4Addr::UNSPECIFIED, &[]);
+        p[0] = 2;
+        p[16..20].copy_from_slice(&[192, 168, 42, 77]);
+        p.truncate(240);
+        p.extend_from_slice(&[53, 1, msg_type, 54, 4]);
+        p.extend_from_slice(&PHONE);
+        p.extend_from_slice(opts);
+        p
+    }
+
+    fn sent(msg: &[u8]) -> (u8, u32) {
+        assert_eq!(msg[240..242], [53, 1]);
+        (msg[242], u32::from_be_bytes(msg[4..8].try_into().unwrap()))
+    }
+
+    #[test]
+    fn retry_schedule_starts_short_and_caps() {
+        let ms: Vec<u128> = (0..6).map(|n| retry_timeout(n).as_millis()).collect();
+        assert_eq!(ms, [500, 1000, 2000, 4000, 4000, 4000]);
+        assert_eq!(retry_timeout(u32::MAX), Duration::from_secs(4));
+    }
+
+    #[test]
+    fn silent_phone_gets_one_xid_for_the_whole_budget() {
+        let mut c = Client::new(MAC, 7);
+        let mut elapsed = Duration::ZERO;
+        while let Some((msg, timeout)) = c.transmit(elapsed) {
+            assert_eq!(sent(&msg), (DISCOVER, 7));
+            elapsed += timeout;
+        }
+        assert!(elapsed >= Duration::from_secs(24), "{elapsed:?}");
+    }
+
+    #[test]
+    fn late_offer_is_accepted_and_request_retransmitted() {
+        let mut c = Client::new(MAC, 7);
+        c.transmit(Duration::ZERO).unwrap();
+        c.transmit(Duration::from_millis(500)).unwrap();
+        assert!(matches!(c.receive(&reply(OFFER, 7, &[255])), Step::SendNow));
+        for n in 0..REQUEST_SENDS {
+            let (msg, timeout) = c.transmit(BUDGET).unwrap();
+            assert_eq!(sent(&msg), (REQUEST, 7));
+            assert_eq!(timeout, retry_timeout(n));
+            // A duplicate OFFER must not restart the REQUEST.
+            assert!(matches!(c.receive(&reply(OFFER, 7, &[255])), Step::Wait));
+        }
+        let Step::Done(Ok(lease)) = c.receive(&reply(ACK, 7, &[255])) else {
+            panic!("no lease");
+        };
+        assert_eq!(lease.ip, Ipv4Addr::new(192, 168, 42, 77));
+        assert_eq!(lease.router, Ipv4Addr::from(PHONE));
+    }
+
+    #[test]
+    fn unanswered_request_returns_to_discover_with_new_xid() {
+        let mut c = Client::new(MAC, 7);
+        c.transmit(Duration::ZERO).unwrap();
+        c.receive(&reply(OFFER, 7, &[255]));
+        for _ in 0..REQUEST_SENDS {
+            c.transmit(Duration::ZERO).unwrap();
+        }
+        let (msg, timeout) = c.transmit(Duration::from_secs(8)).unwrap();
+        assert_eq!(sent(&msg), (DISCOVER, 8));
+        assert_eq!(timeout, retry_timeout(0));
+        assert!(matches!(c.receive(&reply(NAK, 7, &[255])), Step::Wait));
+        assert!(matches!(c.receive(&reply(ACK, 7, &[255])), Step::Wait));
+    }
+
+    #[test]
+    fn nak_restarts_and_stale_replies_are_ignored() {
+        let mut c = Client::new(MAC, 7);
+        c.transmit(Duration::ZERO).unwrap();
+        // A NAK before any REQUEST means nothing.
+        assert!(matches!(c.receive(&reply(NAK, 7, &[255])), Step::Wait));
+        assert_eq!(c.xid, 7);
+        c.receive(&reply(OFFER, 7, &[255]));
+        c.transmit(Duration::ZERO).unwrap();
+        assert!(matches!(c.receive(&reply(NAK, 7, &[255])), Step::Wait));
+        let (msg, _) = c.transmit(Duration::from_millis(500)).unwrap();
+        assert_eq!(sent(&msg), (DISCOVER, 8));
+        assert!(matches!(c.receive(&reply(OFFER, 7, &[255])), Step::Wait));
+        assert!(matches!(c.receive(&reply(OFFER, 8, &[255])), Step::SendNow));
+        c.transmit(Duration::ZERO).unwrap();
+        assert!(matches!(c.receive(&reply(NAK, 7, &[255])), Step::Wait));
+        assert!(c.offer.is_some());
+    }
+
+    #[test]
+    fn truncated_trailing_option_keeps_the_reply() {
+        for tail in [&[12u8][..], &[12, 200, b'x']] {
+            let r = parse(&reply(OFFER, 7, tail), 7).expect("reply dropped");
+            assert_eq!(r.msg_type, OFFER);
+            assert_eq!(addr(&r.opts, 54), Some(Ipv4Addr::from(PHONE)));
+        }
+    }
+
+    #[test]
+    fn nonsense_mtu_is_ignored() {
+        let mtu = |v: u16| {
+            let [a, b] = v.to_be_bytes();
+            let r = parse(&reply(ACK, 7, &[26, 2, a, b, 255]), 7).unwrap();
+            lease_from(&r, Ipv4Addr::UNSPECIFIED).unwrap().mtu
+        };
+        assert_eq!(mtu(0), None);
+        assert_eq!(mtu(67), None);
+        assert_eq!(mtu(68), Some(68));
+        assert_eq!(mtu(65535), Some(65535));
     }
 }
