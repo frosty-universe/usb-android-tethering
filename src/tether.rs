@@ -18,6 +18,7 @@ use crate::{adb, dhcp, feth, launchd, netservice, state, usbio, usbnet};
 use anyhow::Result;
 use log::{debug, error, info, trace, warn};
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, OnceLock};
@@ -30,6 +31,12 @@ pub static STOP: AtomicBool = AtomicBool::new(false);
 const RX_QUEUE: usize = 8;
 /// Bulk-OUT transfers that may be in flight at once.
 const TX_QUEUE: usize = 8;
+/// Stack space for re-addressing one frame; comfortably above a 1500-byte MTU frame.
+const FIXUP_BUF: usize = 2048;
+/// `probe` gives up waiting for macOS's verdict on an NCM/ECM phone after this long.
+const PROBE_WAIT: Duration = Duration::from_secs(30);
+/// Sent commands after which a remembered USB function is no longer trusted.
+const REMEMBERED_TRIES: u32 = 3;
 
 /// Asks the engine to stop and wakes every wait (safe to call from a signal-handler thread).
 pub fn request_stop() {
@@ -100,15 +107,23 @@ impl Link {
         };
         // Point-to-point link, so every unicast frame is ours. Some phones (e.g. ZTE) put a wrong
         // destination MAC on them; rewrite it like Linux's DST_MAC_FIXUP quirk instead of dropping.
-        let fixed;
-        let f = if net::is_unicast(&eth.dst) && eth.dst != self.mac {
-            let mut v = f.to_vec();
-            v[..6].copy_from_slice(&self.mac);
-            fixed = v;
-            fixed.as_slice()
-        } else {
-            f
+        if net::is_unicast(&eth.dst) && eth.dst != self.mac {
+            return self.on_misaddressed_frame(f);
+        }
+        self.deliver(f, &eth)
+    }
+
+    /// Kept out of line so correctly addressed frames don't pay for the stack buffer.
+    #[inline(never)]
+    fn on_misaddressed_frame(&self, f: &[u8]) -> bool {
+        let mut buf = [0u8; FIXUP_BUF];
+        let Some(fixed) = readdress(f, self.mac, &mut buf) else {
+            return false;
         };
+        net::parse_eth(fixed).is_some_and(|eth| self.deliver(fixed, &eth))
+    }
+
+    fn deliver(&self, f: &[u8], eth: &net::Eth<'_>) -> bool {
         if !matches!(eth.ethertype, ETHERTYPE_IPV4 | ETHERTYPE_ARP) {
             // IPv6 and others are dropped: IPv4-only keeps v6 from leaking around a VPN.
             trace!("dropping ethertype {:#06x} from phone", eth.ethertype);
@@ -129,6 +144,14 @@ impl Link {
             }
         }
     }
+}
+
+/// Copies `f` into `buf` with `mac` as destination; `None` if it cannot fit.
+fn readdress<'a>(f: &[u8], mac: [u8; 6], buf: &'a mut [u8]) -> Option<&'a [u8]> {
+    let out = buf.get_mut(..f.len())?;
+    out.copy_from_slice(f);
+    out.get_mut(..6)?.copy_from_slice(&mac);
+    Some(out)
 }
 
 /// Ends the session if the owning thread exits for any reason, including a panic.
@@ -167,26 +190,73 @@ fn nic_loop(link: &Arc<Link>, nic: &feth::Feth) -> Result<()> {
         if ranges.is_empty() {
             continue;
         }
-        let bytes: usize = ranges.iter().map(|r| r.len()).sum();
+        let (packets, bytes) = send_batch(&framing, &buf, &ranges, |fill| pool.send(fill))?;
         link.counters
             .tx_packets
-            .fetch_add(ranges.len() as u64, Ordering::Relaxed);
-        link.counters
-            .tx_bytes
-            .fetch_add(bytes as u64, Ordering::Relaxed);
-        let mut i = 0;
-        while i < ranges.len() {
-            let mut used = 0;
-            pool.send(|out| {
-                let rest = &ranges[i..];
-                let (n, u) = framing.pack_with(rest.len(), |k| &buf[rest[k].clone()], out);
-                used = u;
-                n
-            })?;
-            i += used.max(1);
-        }
+            .fetch_add(packets, Ordering::Relaxed);
+        link.counters.tx_bytes.fetch_add(bytes, Ordering::Relaxed);
     }
     Ok(())
+}
+
+type Fill<'a> = dyn FnMut(&mut [u8]) -> usize + 'a;
+
+/// Packs the frames into as many transfers as needed. Returns the (packets, bytes) handed to
+/// `send`, leaving out frames the packer had to drop.
+fn send_batch(
+    framing: &usbnet::Framing,
+    buf: &[u8],
+    ranges: &[Range<usize>],
+    mut send: impl FnMut(&mut Fill<'_>) -> Result<()>,
+) -> Result<(u64, u64)> {
+    let (mut packets, mut bytes) = (0, 0);
+    let mut i = 0;
+    while i < ranges.len() {
+        let rest = &ranges[i..];
+        let (mut len, mut used) = (0, 0);
+        send(&mut |out: &mut [u8]| {
+            (len, used) = framing.pack_with(rest.len(), |k| &buf[rest[k].clone()], out);
+            len
+        })?;
+        if len > 0 {
+            packets += used as u64;
+            bytes += rest[..used].iter().map(|r| r.len() as u64).sum::<u64>();
+        }
+        i += used.max(1);
+    }
+    Ok((packets, bytes))
+}
+
+/// `base` seconds doubled `n` times, capped at `cap` seconds.
+fn doubling(base: u64, n: u32, cap: u64) -> Duration {
+    Duration::from_secs((base << n.min(5)).min(cap))
+}
+
+/// How soon to ask macOS for the address again: quickly while DHCP is likely to finish.
+fn address_poll(waited: Duration) -> Duration {
+    Duration::from_millis(match waited.as_secs() {
+        0..2 => 100,
+        2..4 => 250,
+        _ => 500,
+    })
+}
+
+/// Spaces out DHCP restarts while there is no address: each one disturbs every network client.
+#[derive(Default)]
+struct Kicks {
+    count: u32,
+    next: Option<Instant>,
+}
+
+impl Kicks {
+    fn due(&mut self, now: Instant) -> bool {
+        if self.next.is_some_and(|t| now < t) {
+            return false;
+        }
+        self.next = Some(now + doubling(30, self.count, 300));
+        self.count = self.count.saturating_add(1);
+        true
+    }
 }
 
 fn human_bytes(b: u64) -> String {
@@ -204,7 +274,7 @@ fn join_addrs(v: &[std::net::Ipv4Addr]) -> String {
         .join(", ")
 }
 
-fn session(found: &usbnet::Found, opts: &Options) -> Result<()> {
+fn session(found: &usbnet::Found, opts: &Options, policy: &mut AdbPolicy) -> Result<()> {
     let dev = usbnet::Device::open(found)?;
     let mac = dev.mac;
     info!(
@@ -299,6 +369,7 @@ fn session(found: &usbnet::Found, opts: &Options) -> Result<()> {
         // rather than wait out macOS's long retry backoff.
         let started = Instant::now();
         let mut last_kick = started;
+        let mut seen = usbio::change_count();
         let info = loop {
             if let Some(i) = netservice::info() {
                 break i;
@@ -313,8 +384,12 @@ fn session(found: &usbnet::Found, opts: &Options) -> Result<()> {
                 nic.bounce()?;
                 last_kick = Instant::now();
             }
-            thread::sleep(Duration::from_millis(500));
+            // Unplug and stop wake this early.
+            usbio::wait_for_change(&mut seen, address_poll(started.elapsed()));
         };
+        if let Some(function) = usb_function(found.protocol) {
+            policy.worked(&link.dev.serial, function);
+        }
         let mut primary = netservice::primary_interface();
         state::write(
             state::Phase::Online,
@@ -341,35 +416,29 @@ fn session(found: &usbnet::Found, opts: &Options) -> Result<()> {
         let mut info = Some(info);
         let mut seen = usbio::change_count();
         let (mut last_net, mut last_log) = (Instant::now(), Instant::now());
+        let mut kicks = Kicks::default();
         while link.is_alive() {
             usbio::wait_for_change(&mut seen, Duration::from_secs(5));
             if !link.is_alive() {
                 break;
             }
-            if last_net.elapsed() >= Duration::from_secs(30) {
+            let full = last_net.elapsed() >= Duration::from_secs(30);
+            let mut recreated = false;
+            if full {
                 last_net = Instant::now();
-                let now_info = netservice::info();
-                // Self-heal: the address was lost or degraded to link-local (e.g. a lease
-                // renewal failed while the phone was busy). Restart DHCP now.
-                if now_info.is_none() {
-                    warn!("lost the address from the phone; restarting DHCP");
-                    if let Err(e) = nic.bounce() {
-                        warn!("could not restart DHCP: {e:#}");
-                    }
-                }
                 // Self-heal: someone deleted the service in System Settings while connected.
                 if matches!(netservice::exists(), Ok(false)) {
                     warn!(
                         "network service \"{}\" disappeared; re-creating it",
                         netservice::SERVICE_NAME
                     );
+                    recreated = true;
                     if let Err(e) = netservice::install(&nic.host, !opts.no_primary) {
                         warn!("could not re-create the network service: {e:#}");
                     } else if !launchd::is_installed() {
                         service_created = true;
                     }
                 }
-                info = now_info;
                 let now_primary = netservice::primary_interface();
                 if now_primary != primary {
                     info!(
@@ -377,6 +446,20 @@ fn session(found: &usbnet::Found, opts: &Options) -> Result<()> {
                         now_primary.as_deref().unwrap_or("none")
                     );
                     primary = now_primary;
+                }
+            }
+            // While the address is missing, look every tick so recovery shows promptly.
+            if full || info.is_none() {
+                info = netservice::info();
+                if info.is_some() {
+                    kicks = Kicks::default();
+                } else if !recreated && kicks.due(Instant::now()) {
+                    // Self-heal: the address was lost or degraded to link-local (e.g. a lease
+                    // renewal failed while the phone was busy).
+                    warn!("lost the address from the phone; restarting DHCP");
+                    if let Err(e) = nic.bounce() {
+                        warn!("could not restart DHCP: {e:#}");
+                    }
                 }
             }
             // No address means the link is not usable: report connecting, not online, so
@@ -440,31 +523,199 @@ pub fn cleanup_leftovers() -> bool {
     feth::remove_stale() | removed_service
 }
 
-/// Tries adb on phones whose tethering is off (at most every 20 s per phone).
-fn try_adb(hints: &[usbnet::Hint], tried: &mut HashMap<String, (Instant, u32)>) {
-    for h in hints {
-        let usbnet::Hint::TetheringOff {
-            adb_serial: Some(serial),
-            ..
-        } = h
-        else {
-            continue;
-        };
-        // Phones tether over RNDIS or NCM depending on model and Android version; alternate
-        // between the two gadget functions until one brings tethering up.
-        let attempts = match tried.get(serial) {
-            Some((t, _)) if t.elapsed() < Duration::from_secs(20) => continue,
-            Some((_, n)) => *n,
-            None => 0,
-        };
-        let function = if attempts % 2 == 0 { "rndis" } else { "ncm" };
-        // Only a command the phone received uses up a turn of the alternation.
-        let sent = matches!(
-            adb::enable_tethering(serial, function),
-            adb::Outcome::Sent | adb::Outcome::Refused
-        );
-        tried.insert(serial.clone(), (Instant::now(), attempts + u32::from(sent)));
+/// The `svc usb setFunctions` name that brings up this protocol.
+fn usb_function(protocol: usbnet::Protocol) -> Option<&'static str> {
+    match protocol {
+        usbnet::Protocol::Rndis => Some("rndis"),
+        usbnet::Protocol::Ncm => Some("ncm"),
+        usbnet::Protocol::Ecm => None,
     }
+}
+
+/// Why a phone needs an adb command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Need {
+    /// USB tethering is off.
+    TetheringOff,
+    /// Tethering over NCM/ECM, but macOS never created an interface for it.
+    Stalled,
+}
+
+#[derive(Default)]
+struct PhoneMemory {
+    /// The function that last gave a working link.
+    worked: Option<&'static str>,
+    /// Tethering-on commands the phone received since a link last worked.
+    sent: u32,
+    /// Stalled-phone switches since a link last worked.
+    flips: u32,
+    /// Consecutive "not ready" answers.
+    waits: u32,
+    next: Option<Instant>,
+    next_flip: Option<Instant>,
+}
+
+/// What to send to which phone, and when (keyed by USB serial number).
+#[derive(Default)]
+struct AdbPolicy(HashMap<String, PhoneMemory>);
+
+impl AdbPolicy {
+    /// Earliest time for the next command; `None` means right away.
+    fn ready_at(&self, serial: &str, need: Need) -> Option<Instant> {
+        let m = self.0.get(serial)?;
+        match need {
+            Need::TetheringOff => m.next,
+            Need::Stalled => m.next.max(m.next_flip),
+        }
+    }
+
+    fn function(&self, serial: &str, need: Need) -> &'static str {
+        if need == Need::Stalled {
+            return "rndis";
+        }
+        let m = self.0.get(serial);
+        if let Some(f) = m.and_then(|m| m.worked) {
+            return f;
+        }
+        // RNDIS is what most phones need, so NCM only gets every fourth turn.
+        if m.map_or(0, |m| m.sent) % 4 == 3 {
+            "ncm"
+        } else {
+            "rndis"
+        }
+    }
+
+    fn record(&mut self, serial: &str, need: Need, outcome: adb::Outcome, now: Instant) {
+        use adb::Outcome::{NoAdb, NotReady, Refused, Sent, Unauthorized};
+        let m = self.0.entry(serial.to_owned()).or_default();
+        // A long silence means the phone was away: its "not ready" streak is over.
+        if m.next
+            .is_some_and(|t| now.saturating_duration_since(t) > Duration::from_secs(60))
+        {
+            m.waits = 0;
+        }
+        let secs = match outcome {
+            Sent | Refused => 20,
+            NotReady => match m.waits {
+                0..5 => 2,
+                5..15 => 5,
+                _ => 10,
+            },
+            Unauthorized => 5,
+            NoAdb => 30,
+        };
+        m.waits = if outcome == NotReady {
+            m.waits.saturating_add(1)
+        } else {
+            0
+        };
+        m.next = Some(now + Duration::from_secs(secs));
+        // Only a command the phone received uses up a turn.
+        if !matches!(outcome, Sent | Refused) {
+            return;
+        }
+        match need {
+            Need::TetheringOff => {
+                m.sent = m.sent.saturating_add(1);
+                if m.worked.is_some() && m.sent >= REMEMBERED_TRIES {
+                    (m.worked, m.sent) = (None, 0);
+                }
+            }
+            Need::Stalled => {
+                // A phone that rejects RNDIS must not be flipped forever.
+                m.next_flip = Some(now + doubling(20, m.flips, 300));
+                m.flips = m.flips.saturating_add(1);
+            }
+        }
+    }
+
+    /// A link over `function` works: try it first next time, and start the counts afresh.
+    fn worked(&mut self, serial: &str, function: &'static str) {
+        if serial.is_empty() {
+            return;
+        }
+        let m = self.0.entry(serial.to_owned()).or_default();
+        *m = PhoneMemory {
+            worked: Some(function),
+            ..PhoneMemory::default()
+        };
+    }
+
+    /// NCM just failed to produce an interface: don't prefer it any more.
+    fn ncm_stalled(&mut self, serial: &str) {
+        if let Some(m) = self.0.get_mut(serial)
+            && m.worked == Some("ncm")
+        {
+            m.worked = None;
+        }
+    }
+}
+
+/// Runs the adb commands that are due for the phones in `hints`. Returns when the next one is
+/// due, or `None` if no listed phone needs one.
+fn try_adb(
+    hints: &[usbnet::Hint],
+    policy: &mut AdbPolicy,
+    mut enable: impl FnMut(&str, &str) -> adb::Outcome,
+    clock: impl Fn() -> Instant,
+) -> Option<Instant> {
+    let mut due: Option<Instant> = None;
+    for h in hints {
+        let (serial, need) = match h {
+            usbnet::Hint::TetheringOff {
+                adb_serial: Some(s),
+                ..
+            } => (s, Need::TetheringOff),
+            usbnet::Hint::Native {
+                protocol,
+                status,
+                adb_serial: Some(s),
+                ..
+            } => match status {
+                usbnet::NativeStatus::Stalled => (s, Need::Stalled),
+                usbnet::NativeStatus::Working => {
+                    if *protocol == usbnet::Protocol::Ncm {
+                        policy.worked(s, "ncm");
+                    }
+                    continue;
+                }
+                usbnet::NativeStatus::Pending => continue,
+            },
+            _ => continue,
+        };
+        if STOP.load(Ordering::Relaxed) {
+            break;
+        }
+        if need == Need::Stalled {
+            policy.ncm_stalled(serial);
+        }
+        if policy.ready_at(serial, need).is_none_or(|t| t <= clock()) {
+            let outcome = enable(serial, policy.function(serial, need));
+            policy.record(serial, need, outcome, clock());
+            if need == Need::Stalled && outcome == adb::Outcome::Sent {
+                info!("macOS made no network interface for the phone: asked it to use RNDIS");
+            }
+        }
+        if let Some(t) = policy.ready_at(serial, need) {
+            due = Some(due.map_or(t, |d| d.min(t)));
+        }
+    }
+    due
+}
+
+/// How long to sleep while no phone is tethering. USB events wake the wait early.
+fn idle_wait(recheck: bool, due: Option<Instant>, now: Instant, rescan: Duration) -> Duration {
+    let wait = if recheck {
+        rescan.min(Duration::from_secs(1))
+    } else {
+        rescan
+    };
+    due.map_or(wait, |t| {
+        wait.min(
+            t.saturating_duration_since(now)
+                .max(Duration::from_millis(100)),
+        )
+    })
 }
 
 /// Pause before reconnecting: 2 s normally, doubling per consecutive failure, capped at 60 s.
@@ -495,46 +746,60 @@ pub fn run(opts: &Options) -> bool {
 
     let mut seen = usbio::change_count();
     let mut last_hints: Vec<String> = Vec::new();
-    let mut adb_tried = HashMap::new();
+    let mut adb_policy = AdbPolicy::default();
+    let mut was_pending = false;
+    let mut last_usb_error: Option<String> = None;
+    let started = Instant::now();
     let mut announced_wait = false;
-    let mut ok = true;
+    // A probe only succeeds by running a session, not by being interrupted while waiting.
+    let mut ok = !opts.probe;
     let mut failures = 0u32;
     if !opts.probe {
         state::write(state::Phase::Waiting, None, None, None, None);
     }
     while !STOP.load(Ordering::Relaxed) {
-        let found = match usbnet::find_all() {
+        let listed = usbnet::find_all();
+        if listed.is_ok() {
+            last_usb_error = None;
+        }
+        let found = match listed {
             Ok(mut v) if !v.is_empty() => v.swap_remove(0),
             Ok(_) => {
                 let raw = usbnet::hints();
-                if !opts.no_adb && !opts.probe {
-                    try_adb(&raw, &mut adb_tried);
-                }
+                let due = if opts.no_adb || opts.probe {
+                    None
+                } else {
+                    try_adb(&raw, &mut adb_policy, adb::enable_tethering, Instant::now)
+                };
                 let hints: Vec<String> = raw.iter().map(usbnet::Hint::describe).collect();
                 if hints != last_hints {
                     hints.iter().for_each(|h| info!("{h}"));
                     announced_wait = !hints.is_empty();
                     last_hints = hints;
                 }
-                if opts.probe {
+                // A new NCM/ECM phone is waiting to see whether macOS claims it: look again
+                // soon, and once more after the verdict, which may land just after `find_all`.
+                let pending = usbnet::native_check_pending();
+                let recheck = pending || was_pending;
+                was_pending = pending;
+                if opts.probe && !(recheck && started.elapsed() < PROBE_WAIT) {
                     error!("no phone with USB tethering on was found");
                     return false;
                 }
-                if !announced_wait {
+                if !announced_wait && !opts.probe {
                     info!("waiting for an Android phone with USB tethering on…");
                     announced_wait = true;
                 }
-                // A new NCM/ECM phone is waiting to see whether macOS claims it: look again soon.
-                let wait = if usbnet::native_check_pending() {
-                    Duration::from_secs(1)
-                } else {
-                    rescan
-                };
+                let wait = idle_wait(recheck, due, Instant::now(), rescan);
                 usbio::wait_for_change(&mut seen, wait);
                 continue;
             }
             Err(e) => {
-                error!("USB enumeration failed: {e:#}");
+                let msg = format!("{e:#}");
+                if last_usb_error.as_ref() != Some(&msg) {
+                    error!("USB enumeration failed: {msg}");
+                    last_usb_error = Some(msg);
+                }
                 usbio::wait_for_change(&mut seen, Duration::from_secs(2));
                 continue;
             }
@@ -542,7 +807,7 @@ pub fn run(opts: &Options) -> bool {
         last_hints.clear();
         announced_wait = false;
         info!("found phone {}", found.describe());
-        let r = session(&found, opts);
+        let r = session(&found, opts, &mut adb_policy);
         if !opts.probe {
             state::write(state::Phase::Waiting, None, None, None, None);
         }
@@ -582,7 +847,283 @@ pub fn run(opts: &Options) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::retry_delay;
+    use super::*;
+    use adb::Outcome::{NoAdb, NotReady, Refused, Sent, Unauthorized};
+    use std::cell::Cell;
+    use usbnet::{Hint, NativeStatus, Protocol};
+
+    const S: &str = "SERIAL";
+
+    fn secs(n: u64) -> Duration {
+        Duration::from_secs(n)
+    }
+
+    /// Sends `n` tethering-on commands, each when due, and returns the functions chosen.
+    fn turns(p: &mut AdbPolicy, n: usize, outcome: adb::Outcome) -> Vec<&'static str> {
+        let mut now = p
+            .ready_at(S, Need::TetheringOff)
+            .unwrap_or_else(Instant::now);
+        (0..n)
+            .map(|_| {
+                let f = p.function(S, Need::TetheringOff);
+                p.record(S, Need::TetheringOff, outcome, now);
+                now = p.ready_at(S, Need::TetheringOff).unwrap();
+                f
+            })
+            .collect()
+    }
+
+    fn delay_after(outcome: adb::Outcome) -> Duration {
+        let (mut p, now) = (AdbPolicy::default(), Instant::now());
+        p.record(S, Need::TetheringOff, outcome, now);
+        p.ready_at(S, Need::TetheringOff).unwrap() - now
+    }
+
+    fn off() -> Hint {
+        Hint::TetheringOff {
+            vid: 1,
+            pid: 2,
+            brand: "Android",
+            adb_serial: Some(S.into()),
+        }
+    }
+
+    fn native(protocol: Protocol, status: NativeStatus) -> Hint {
+        Hint::Native {
+            vid: 1,
+            pid: 2,
+            protocol,
+            status,
+            adb_serial: Some(S.into()),
+        }
+    }
+
+    /// One pass of `try_adb`; returns the function sent (if any) and the next due time.
+    fn pass(
+        p: &mut AdbPolicy,
+        hint: Hint,
+        outcome: adb::Outcome,
+        now: Instant,
+    ) -> (Option<String>, Option<Instant>) {
+        let mut sent = None;
+        let due = try_adb(
+            &[hint],
+            p,
+            |_, f| {
+                sent = Some(f.to_owned());
+                outcome
+            },
+            || now,
+        );
+        (sent, due)
+    }
+
+    #[test]
+    fn rndis_gets_three_turns_in_four() {
+        let got = turns(&mut AdbPolicy::default(), 8, Sent);
+        assert_eq!(
+            got,
+            [
+                "rndis", "rndis", "rndis", "ncm", "rndis", "rndis", "rndis", "ncm"
+            ]
+        );
+        // A refusal reached the phone too, so it also moves the rotation on.
+        assert_eq!(turns(&mut AdbPolicy::default(), 4, Refused)[3], "ncm");
+    }
+
+    #[test]
+    fn unsent_commands_do_not_use_up_a_turn() {
+        for outcome in [NotReady, Unauthorized, NoAdb] {
+            let mut p = AdbPolicy::default();
+            turns(&mut p, 3, Sent);
+            assert_eq!(turns(&mut p, 5, outcome), ["ncm"; 5], "{outcome:?}");
+        }
+    }
+
+    #[test]
+    fn delays_depend_on_the_outcome() {
+        assert_eq!(delay_after(Sent), secs(20));
+        assert_eq!(delay_after(Refused), secs(20));
+        assert_eq!(delay_after(NotReady), secs(2));
+        assert_eq!(delay_after(Unauthorized), secs(5));
+        assert_eq!(delay_after(NoAdb), secs(30));
+    }
+
+    #[test]
+    fn a_lasting_not_ready_backs_off_and_a_replug_starts_over() {
+        let (mut p, mut now) = (AdbPolicy::default(), Instant::now());
+        let mut delays = Vec::new();
+        for _ in 0..17 {
+            p.record(S, Need::TetheringOff, NotReady, now);
+            let next = p.ready_at(S, Need::TetheringOff).unwrap();
+            delays.push((next - now).as_secs());
+            now = next;
+        }
+        assert_eq!(delays[..6], [2, 2, 2, 2, 2, 5]);
+        assert_eq!(delays[15..], [10, 10]);
+        now += secs(120);
+        p.record(S, Need::TetheringOff, NotReady, now);
+        assert_eq!(p.ready_at(S, Need::TetheringOff), Some(now + secs(2)));
+    }
+
+    #[test]
+    fn the_function_that_worked_goes_first_but_not_forever() {
+        let mut p = AdbPolicy::default();
+        p.worked(S, "ncm");
+        assert_eq!(
+            turns(&mut p, 7, Sent),
+            ["ncm", "ncm", "ncm", "rndis", "rndis", "rndis", "ncm"]
+        );
+        // Success resets the count.
+        p.worked(S, "rndis");
+        turns(&mut p, 2, Sent);
+        p.worked(S, "rndis");
+        assert_eq!(turns(&mut p, 3, Sent), ["rndis"; 3]);
+    }
+
+    #[test]
+    fn empty_serials_are_not_remembered() {
+        let mut p = AdbPolicy::default();
+        p.worked("", "ncm");
+        assert!(p.0.is_empty());
+    }
+
+    #[test]
+    fn only_stalled_native_phones_are_switched() {
+        let (mut p, now) = (AdbPolicy::default(), Instant::now());
+        for status in [NativeStatus::Pending, NativeStatus::Working] {
+            let got = pass(&mut p, native(Protocol::Ncm, status), Sent, now);
+            assert_eq!(got, (None, None), "{status:?}");
+        }
+        let got = pass(
+            &mut p,
+            native(Protocol::Ncm, NativeStatus::Stalled),
+            Sent,
+            now,
+        );
+        assert_eq!(got, (Some("rndis".into()), Some(now + secs(20))));
+    }
+
+    #[test]
+    fn a_working_ncm_phone_is_remembered_until_it_stalls() {
+        let (mut p, now) = (AdbPolicy::default(), Instant::now());
+        pass(
+            &mut p,
+            native(Protocol::Ncm, NativeStatus::Working),
+            Sent,
+            now,
+        );
+        assert_eq!(p.function(S, Need::TetheringOff), "ncm");
+        pass(
+            &mut p,
+            native(Protocol::Ncm, NativeStatus::Stalled),
+            NotReady,
+            now,
+        );
+        assert_eq!(p.function(S, Need::TetheringOff), "rndis");
+    }
+
+    #[test]
+    fn a_phone_that_stays_stalled_is_switched_less_and_less_often() {
+        let (mut p, mut now) = (AdbPolicy::default(), Instant::now());
+        let stalled = || native(Protocol::Ncm, NativeStatus::Stalled);
+        let mut gaps = Vec::new();
+        for _ in 0..7 {
+            let (sent, due) = pass(&mut p, stalled(), Sent, now);
+            assert!(sent.is_some());
+            let due = due.unwrap();
+            assert_eq!(pass(&mut p, stalled(), Sent, due - secs(1)).0, None);
+            gaps.push((due - now).as_secs());
+            now = due;
+        }
+        assert_eq!(gaps, [20, 40, 80, 160, 300, 300, 300]);
+        // Turning tethering back on is not held back by the switch backoff.
+        let soon = now - secs(200);
+        assert!(p.ready_at(S, Need::TetheringOff).unwrap() <= soon);
+        // A working link forgives.
+        p.worked(S, "rndis");
+        assert_eq!(p.ready_at(S, Need::Stalled), None);
+    }
+
+    #[test]
+    fn a_not_ready_phone_is_due_again_within_seconds() {
+        let (mut p, now) = (AdbPolicy::default(), Instant::now());
+        let (_, due) = pass(&mut p, off(), NotReady, now);
+        assert_eq!(idle_wait(false, due, now, secs(30)), secs(2));
+        // The time adb itself took counts from when the attempt is recorded.
+        let clock = Cell::new(now + secs(2));
+        let due = try_adb(
+            &[off()],
+            &mut p,
+            |_, _| {
+                clock.set(clock.get() + secs(7));
+                Sent
+            },
+            || clock.get(),
+        );
+        assert_eq!(due, Some(now + secs(29)));
+    }
+
+    #[test]
+    fn idle_wait_has_no_extra_timer_when_nothing_is_pending() {
+        let now = Instant::now();
+        assert_eq!(idle_wait(false, None, now, secs(30)), secs(30));
+        assert_eq!(idle_wait(true, None, now, secs(30)), secs(1));
+        assert_eq!(
+            idle_wait(false, Some(now + secs(90)), now, secs(30)),
+            secs(30)
+        );
+        assert_eq!(
+            idle_wait(false, Some(now), now, secs(30)),
+            Duration::from_millis(100),
+            "overdue must not spin"
+        );
+    }
+
+    #[test]
+    fn readdressing_replaces_only_the_destination() {
+        let frame: Vec<u8> = (0..60).collect();
+        let mut buf = [0u8; FIXUP_BUF];
+        let out = readdress(&frame, [0xaa; 6], &mut buf).unwrap();
+        assert_eq!(out[..6], [0xaa; 6]);
+        assert_eq!(out[6..], frame[6..]);
+        assert!(readdress(&[0; FIXUP_BUF + 1], [0; 6], &mut buf).is_none());
+    }
+
+    #[test]
+    fn dropped_frames_are_not_counted_as_sent() {
+        let framing = usbnet::Framing::Ecm {
+            mps: 512,
+            mtu: 1500,
+        };
+        let buf = vec![0u8; 2000];
+        let ranges = [0..60, 0..1600, 60..160]; // the middle one exceeds the MTU
+        let mut out = vec![0u8; framing.tx_buf_len()];
+        let mut transfers = 0;
+        let got = send_batch(&framing, &buf, &ranges, |fill| {
+            transfers += usize::from(fill(&mut out) > 0);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!((got, transfers), ((2, 160), 2));
+    }
+
+    #[test]
+    fn dhcp_restarts_are_spaced_out() {
+        let (mut k, start) = (Kicks::default(), Instant::now());
+        let kicked: Vec<u64> = (0..=1000)
+            .step_by(5)
+            .filter(|&t| k.due(start + secs(t)))
+            .collect();
+        assert_eq!(kicked, [0, 30, 90, 210, 450, 750]);
+    }
+
+    #[test]
+    fn address_polling_starts_fast_and_settles() {
+        assert_eq!(address_poll(secs(0)), Duration::from_millis(100));
+        assert_eq!(address_poll(secs(3)), Duration::from_millis(250));
+        assert_eq!(address_poll(secs(30)), Duration::from_millis(500));
+    }
 
     #[test]
     fn retry_backoff_schedule() {
