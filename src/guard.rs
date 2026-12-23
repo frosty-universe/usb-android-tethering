@@ -78,11 +78,26 @@ fn alive(pid: libc::pid_t) -> bool {
     rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
+/// Waits for the tether that spawned us. If `pid` is no longer our parent it has already
+/// exited, and the number may by now belong to an unrelated process.
+fn wait_parent(pid: libc::pid_t) {
+    // SAFETY: getppid has no preconditions.
+    if unsafe { libc::getppid() } == pid {
+        wait_exit(pid);
+    }
+}
+
 pub fn run(pid: u32) {
     let Ok(pid) = libc::pid_t::try_from(pid) else {
         return;
     };
-    wait_exit(pid);
+    wait_parent(pid);
+    // Held through the cleanup, so a restarted instance can't create what we are removing.
+    // The short wait covers the dead process's descriptors still closing.
+    let _lock = match state::lock(Duration::from_secs(1)) {
+        Ok(None) => return,
+        held => held.ok().flatten(),
+    };
     // A newer instance (e.g. restarted by launchd) owns the network now: leave it alone.
     if state::read().is_some() {
         return;
@@ -117,6 +132,21 @@ mod tests {
             elapsed >= Duration::from_millis(200),
             "returned after {elapsed:?}, before the process exited"
         );
+    }
+
+    #[test]
+    fn a_pid_that_is_not_our_parent_is_not_waited_for() {
+        let mut child = Command::new("/bin/sleep")
+            .arg("2")
+            .stdin(Stdio::null())
+            .spawn()
+            .expect("spawn /bin/sleep");
+        let started = Instant::now();
+        wait_parent(child.id() as libc::pid_t);
+        let elapsed = started.elapsed();
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(elapsed < Duration::from_secs(1), "waited {elapsed:?}");
     }
 
     #[test]

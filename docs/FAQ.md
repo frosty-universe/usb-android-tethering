@@ -36,22 +36,35 @@ The tool does not prevent sleep. It holds no power assertion, and while idle it 
 
 When the Mac wakes, USB devices re-enumerate. If the old session did not survive, the daemon goes back to waiting and reconnects when it sees the phone again. If it does not come back within a few seconds, unplug and replug the phone, or run `usb-android-tethering status` to see what it thinks is attached.
 
+## "command not found" after installing?
+
+`install.sh` and `cargo build` installs put the binary in `/Library/PrivilegedHelperTools`, which is not on your `PATH`. Use the full path wherever these pages say `usb-android-tethering`:
+
+```sh
+/Library/PrivilegedHelperTools/usb-android-tethering status
+sudo /Library/PrivilegedHelperTools/usb-android-tethering uninstall --purge
+```
+
+Homebrew installs are on the `PATH`. After `brew upgrade`, run `sudo usb-android-tethering install` again: the background service runs its own copy of the binary, which `brew` does not touch.
+
 ## How do I uninstall it completely?
+
+With Homebrew, run `sudo usb-android-tethering uninstall --purge`, then `brew uninstall usb-android-tethering`. With the install script:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/frosty-universe/usb-android-tethering/main/install.sh | sh -s -- --uninstall
 ```
 
-That runs `sudo usb-android-tethering uninstall --purge`, which stops and removes the launchd job, deletes the plist and the binary, removes the network service from every network location, and deletes the log. The `feth` interfaces only exist while connected, so there is nothing else to remove.
+That runs the installed binary with `uninstall --purge`, which stops and removes the launchd job, deletes the plist and the binary, removes the network service from every network location, and deletes the log. The `feth` interfaces only exist while connected, so there is nothing else to remove.
 
-If you built from source, run `sudo /Library/PrivilegedHelperTools/usb-android-tethering uninstall --purge`.
+From a source checkout, run `sudo /Library/PrivilegedHelperTools/usb-android-tethering uninstall --purge`.
 
 ## Is it safe to run as root?
 
 It has to run as root: creating network interfaces, opening BPF devices and editing network preferences all require it. The design keeps that privilege narrow.
 
 - No kernel code.
-- No network sockets, and nothing listens on any port.
+- No network sockets, and the tool listens on no port. (If the `adb` switch is used, `adb` starts its own server, which listens on localhost.)
 - Only IPv4 and ARP frames are bridged.
 - The optional `adb` helper is never run as root. It runs as the logged-in console user, and only if the binary is owned by root or that user and is not writable by anyone else.
 - The installer builds the tagged source and checks that the binary reports that version before installing it.
@@ -62,7 +75,9 @@ The full model, including file permissions, is in [SECURITY.md](../SECURITY.md).
 
 Maybe not. macOS has a native CDC-NCM driver. If it claims the phone, the phone appears as a normal Ethernet adapter and you need nothing from this tool.
 
-If macOS does not claim the phone, this tool can drive it. It waits 4 seconds after the phone appears for macOS to attach first, and it never detaches a native driver. If the phone is already handled, `usb-android-tethering devices` says so and tells you to do nothing.
+If macOS does not claim the phone, this tool can drive it. It waits 4 seconds after the phone appears for macOS to attach first, and it never detaches a native driver. If macOS is handling the phone, `usb-android-tethering devices` says so and tells you to do nothing.
+
+Sometimes macOS claims an NCM phone but never creates a network interface, so there is no connection. If none appears within about 15 s, the tool reports the phone as stalled and, with USB debugging on, switches it to RNDIS. This path has not been verified on hardware.
 
 The NCM and ECM paths in this tool are unit-tested but have not been tested on hardware, because no phone macOS declined to claim was available. RNDIS, which is what most phones use, is verified end to end.
 
@@ -84,15 +99,15 @@ Because `install`, `run`, `uninstall` and `cleanup` need root for the reasons ab
 
 No. Turn on USB tethering on the phone by hand and the tool connects.
 
-If you do enable USB debugging and install `adb` (`brew install android-platform-tools`), the tool can switch tethering on by itself when you plug the phone in. It alternates between the `rndis` and `ncm` USB functions, because phones differ in which one brings tethering up. Tap Allow once on the phone's prompt. Use `--no-adb` to turn this off.
+If you do enable USB debugging and install `adb` (`brew install android-platform-tools`), the tool can switch tethering on by itself when you plug the phone in. Phones differ in which USB function brings tethering up, so it tries the one that last worked for that phone first; otherwise it tries `rndis` three times out of four and `ncm` the fourth. If adb is not ready yet, that attempt does not count and is retried after about 2 s. Tap Allow once on the phone's prompt. Use `--no-adb` to turn this off.
 
 ## "Access denied" when claiming the interface. What now?
 
-Another program owns the phone's USB interface. In practice that means an old tethering driver, most often a leftover HoRNDIS or DroidTether install. Remove the other driver, unplug the phone and plug it back in. This tool will not detach a driver it did not install.
+Another program owns the phone's USB interface. In practice that means an old tethering driver, most often a leftover HoRNDIS or DroidTether install. For RNDIS the tool first asks libusb to detach whatever holds the interface; if access is still denied, remove the other driver, then unplug the phone and plug it back in. NCM and ECM drivers are never detached.
 
 ## Online, but no internet?
 
-Check that the phone itself has mobile data. `usb-android-tethering status` should show `feth7070` as the primary network and a non-link-local address. An address in `169.254.x.x` means DHCP failed; the tool bounces the link to retry, and `status` will keep showing it as not ready until it succeeds.
+Check that the phone itself has mobile data. `usb-android-tethering status` should show `online`, a non-link-local address and, unless you use `--no-primary` or a VPN, `feth7070` as the primary network. A `169.254.x.x` address means DHCP failed; the tool bounces the link to retry, and `status` shows `connecting` until it succeeds.
 
 If the phone is on a captive-portal Wi-Fi network and is sharing that, the Mac inherits the portal.
 

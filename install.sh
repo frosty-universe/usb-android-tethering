@@ -20,6 +20,9 @@ say()  { if color 1; then printf '\033[1;32m==>\033[0m %s\n' "$*"; else printf '
 fail() { if color 2; then printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; else printf 'error: %s\n' "$*" >&2; fi; exit 1; }
 fetch() { curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 3 -o "$1" "$2"; }
 
+# Everything runs from main: a truncated `curl | sh` download then executes nothing, and a
+# child that reads stdin cannot swallow the rest of the script.
+main() {
 [ "$(uname -s)" = "Darwin" ] || fail "this tool is for macOS only"
 for tool in curl tar sudo awk sed; do
   command -v "$tool" >/dev/null 2>&1 || fail "'$tool' is required but was not found"
@@ -46,11 +49,9 @@ esac
 
 case "${UAT_VERSION:-}" in
   "") ;;
+  *[!0-9A-Za-z.+-]*) fail "UAT_VERSION must look like vX.Y.Z (got '$UAT_VERSION')" ;;
   v[0-9]*) ;;
   *) fail "UAT_VERSION must look like vX.Y.Z (got '$UAT_VERSION')" ;;
-esac
-case "${UAT_VERSION:-}" in
-  *[!0-9A-Za-z.+-]*) fail "UAT_VERSION must look like vX.Y.Z (got '$UAT_VERSION')" ;;
 esac
 
 if [ -n "${UAT_VERSION:-}" ]; then
@@ -62,7 +63,9 @@ else
     || fail "could not read the latest release"
   tag=$(printf '%s\n' "$release_json" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -1)
 fi
+# The tag goes into a URL and a path, so the release API's value is checked like UAT_VERSION.
 case $tag in
+  *[!0-9A-Za-z.+-]*) fail "could not determine a release tag (got '$tag')" ;;
   v[0-9]*) ;;
   *) fail "could not determine a release tag (got '${tag:-}')" ;;
 esac
@@ -86,29 +89,32 @@ command -v cargo >/dev/null 2>&1 || fail "cargo was not found. Install Rust 1.88
     sudo usb-android-tethering install"
 
 say "Building $tag from source (this can take a few minutes)…"
-( cd "$dir" && cargo build --locked --release ) \
+# --target-dir beats CARGO_TARGET_DIR and cargo config, which would move the binary.
+( cd "$dir" && cargo build --locked --release --target-dir "$dir/target" ) \
   || fail "build failed; nothing was installed"
 built="$dir/target/release/usb-android-tethering"
 [ -x "$built" ] || fail "build did not produce usb-android-tethering"
 gotver=$("$built" --version 2>&1) || fail "built binary does not run on this Mac"
-case $gotver in
-  *" ${tag#v}"*) ;;
-  *) fail "built binary reports '$gotver', expected $tag" ;;
-esac
+[ "$gotver" = "usb-android-tethering ${tag#v}" ] \
+  || fail "built binary reports '$gotver', expected $tag"
 
 say "Installing the background service (you may be asked for your password)…"
 sudo "$built" install \
   || fail "service install failed; the binary at $BIN may have been updated"
 
-cat <<'EOF'
+cat <<EOF
 
   ✔ Installed. Next:
     1. Connect your Android phone with a USB data cable.
     2. On the phone, turn on USB tethering
        (Settings → search for "USB tethering").
-    3. Check the connection:   usb-android-tethering status
+    3. Check the connection (the command is not on your PATH):
+         $BIN status
 
   Uninstall any time:
     curl -fsSL https://raw.githubusercontent.com/frosty-universe/usb-android-tethering/main/install.sh | sh -s -- --uninstall
 
 EOF
+}
+
+main "$@"

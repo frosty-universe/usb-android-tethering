@@ -5,12 +5,46 @@ use crate::tether::Counters;
 use crate::usbnet::{Found, Protocol};
 use serde_json::{Value, json};
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::sync::Mutex;
 use std::sync::atomic::Ordering;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const PATH: &str = "/var/run/usb-android-tethering.json";
+const LOCK_PATH: &str = "/var/run/usb-android-tethering.lock";
+
+/// Exclusive right to change the network setup, held until the file is dropped or the process
+/// dies. `None` if another process still held it after `wait`.
+pub fn lock(wait: Duration) -> std::io::Result<Option<std::fs::File>> {
+    lock_at(std::path::Path::new(LOCK_PATH), wait)
+}
+
+fn lock_at(path: &std::path::Path, wait: Duration) -> std::io::Result<Option<std::fs::File>> {
+    // 0600: flock works on a read-only descriptor, so a readable file would let any user hold it.
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(path)?;
+    let deadline = Instant::now() + wait;
+    loop {
+        // SAFETY: flock only reads the descriptor, which `file` keeps open.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            return Ok(Some(file));
+        }
+        let e = std::io::Error::last_os_error();
+        use std::io::ErrorKind::{Interrupted, WouldBlock};
+        if !matches!(e.kind(), WouldBlock | Interrupted) {
+            return Err(e);
+        }
+        if Instant::now() >= deadline {
+            return Ok(None);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
 
 #[derive(Clone, Copy)]
 pub enum Phase {
@@ -331,6 +365,25 @@ mod tests {
             "the planted link was not followed"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_lock_has_one_holder_at_a_time() {
+        let path = std::env::temp_dir().join(format!("uat-lock-{}", std::process::id()));
+        let held = lock_at(&path, Duration::ZERO).unwrap().expect("free lock");
+        assert!(lock_at(&path, Duration::ZERO).unwrap().is_none());
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o077,
+            0,
+            "other users must not be able to take it"
+        );
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            drop(held);
+        });
+        assert!(lock_at(&path, Duration::from_secs(5)).unwrap().is_some());
+        release.join().unwrap();
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

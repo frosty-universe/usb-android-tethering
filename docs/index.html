@@ -37,7 +37,7 @@
   "applicationCategory": "UtilitiesApplication",
   "applicationSubCategory": "Networking",
   "operatingSystem": "macOS",
-  "softwareVersion": "0.2.1",
+  "softwareVersion": "0.3.0",
   "license": "https://opensource.org/licenses/MIT",
   "isAccessibleForFree": true,
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -94,7 +94,7 @@
     --border-strong: rgba(255, 255, 255, 0.16);
     --text: #eef2f8;
     --muted: #a3aec2;
-    --faint: #6f7b91;
+    --faint: #8a95ab;
     --green: #3ddc84;
     --violet: #8b5cf6;
     --cyan: #22d3ee;
@@ -105,7 +105,7 @@
     --grad-text: var(--grad);
     --shadow: 0 30px 80px -30px rgba(0, 0, 0, 0.7);
     --radius: 18px;
-    --ring: 0 0 0 3px rgba(61, 220, 132, 0.55);
+    --ring: #3ddc84;
   }
   @media (prefers-color-scheme: light) {
     :root {
@@ -117,10 +117,10 @@
       --border-strong: rgba(15, 23, 42, 0.16);
       --text: #0b1220;
       --muted: #46526a;
-      --faint: #667085;
-      --accent-text: #0a7a41;
+      --faint: #565f73;
+      --accent-text: #086c39;
       --shadow: 0 30px 70px -35px rgba(15, 23, 42, 0.35);
-      --ring: 0 0 0 3px rgba(10, 122, 65, 0.45);
+      --ring: #086c39;
       /* Darker stops keep large gradient text above 3:1 on the light background. */
       --grad-text: linear-gradient(120deg, #07803f 0%, #0e7490 50%, #6d28d9 100%);
     }
@@ -136,7 +136,13 @@
   }
   a { color: inherit; }
   code, .mono { font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace; }
-  :focus-visible { outline: none; box-shadow: var(--ring); border-radius: 10px; }
+  :focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
+  .install-inner, .terminal { --ring: #3ddc84; } /* always dark, in both themes */
+  .term-body:focus-visible { outline-offset: -3px; }
+  .install code:focus-visible { -webkit-mask-image: none; mask-image: none; }
+  /* Keep in-page targets clear of the sticky header. */
+  #install-box { scroll-margin-top: 80px; }
+  #install-brew { scroll-margin-top: 112px; }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); border: 0; }
   .wrap { width: min(1120px, 100% - 32px); margin-inline: auto; }
 
@@ -268,6 +274,7 @@
   .eyebrow { display: inline-block; font-size: 13px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--accent-text); margin-bottom: 12px; }
   h2 { font-size: clamp(1.9rem, 4vw, 2.9rem); line-height: 1.1; letter-spacing: -0.035em; margin: 0 0 14px; font-weight: 800; text-wrap: balance; }
   #compare-h .nowrap { white-space: nowrap; }
+  @media (max-width: 360px) { #compare-h .nowrap { font-size: .85em; } }
   .section-lead { color: var(--muted); font-size: 1.1rem; max-width: 640px; margin: 0 0 40px; }
   .center { text-align: center; } .center .section-lead { margin-inline: auto; }
 
@@ -379,7 +386,11 @@
   footer small { display: block; max-width: 520px; }
 
   /* Reveal on scroll (only when JS runs and motion is allowed) */
-  @media (prefers-reduced-motion: no-preference) {
+  @media (prefers-reduced-motion: reduce) {
+    .btn, .feat, .copy, summary::after { transition: none; }
+    .btn:hover, .feat:hover, .copy:active { transform: none; }
+  }
+  @media screen and (prefers-reduced-motion: no-preference) {
     .js .reveal { opacity: 0; transform: translateY(18px); transition: opacity .7s ease, transform .7s ease; }
     .js .reveal.in { opacity: 1; transform: none; }
     .btn, .feat, .copy { will-change: transform; }
@@ -412,7 +423,7 @@
 <main id="top">
   <!-- ===================== Hero ===================== -->
   <div class="hero wrap">
-    <a class="pill" href="https://github.com/frosty-universe/usb-android-tethering/releases/latest"><b>v0.2.1</b> Free &amp; open source · Apple Silicon + Intel</a>
+    <a class="pill" href="https://github.com/frosty-universe/usb-android-tethering/releases/latest"><b>v0.3.0</b> Free &amp; open source · Apple Silicon + Intel</a>
     <h1>Android USB tethering, <span class="grad-text">native on your Mac.</span></h1>
     <p class="lead">
       Plug in your phone, turn on USB tethering, and you're online. <strong>usb-android-tethering</strong> is a free
@@ -423,9 +434,9 @@
     <div class="install-stack" id="install-box">
       <div>
         <p class="install-kicker">Recommended: Homebrew</p>
-        <div class="install" id="install-brew" aria-label="Recommended Homebrew installation">
+        <div class="install" id="install-brew" role="group" aria-label="Recommended Homebrew installation">
           <div class="install-inner">
-            <code id="brew-cmd"><span class="prompt" aria-hidden="true">$</span>brew install frosty-universe/usb-android-tethering/usb-android-tethering &amp;&amp; sudo usb-android-tethering install</code>
+            <code id="brew-cmd" tabindex="0"><span class="prompt" aria-hidden="true">$</span>brew install frosty-universe/usb-android-tethering/usb-android-tethering &amp;&amp; sudo usb-android-tethering install</code>
             <button class="copy" type="button" data-copy="brew-cmd" aria-label="Copy Homebrew install command">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
               <span>Copy</span>
@@ -437,7 +448,7 @@
         <p class="install-kicker">Script, if Rust 1.88+ is installed</p>
         <div class="install">
           <div class="install-inner">
-            <code id="install-cmd"><span class="prompt" aria-hidden="true">$</span>curl -fsSL https://raw.githubusercontent.com/frosty-universe/usb-android-tethering/main/install.sh | sh</code>
+            <code id="install-cmd" tabindex="0"><span class="prompt" aria-hidden="true">$</span>curl -fsSL https://raw.githubusercontent.com/frosty-universe/usb-android-tethering/main/install.sh | sh</code>
             <button class="copy" type="button" data-copy="install-cmd" aria-label="Copy source install command">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
               <span>Copy</span>
@@ -446,7 +457,8 @@
         </div>
       </div>
     </div>
-    <p class="install-note">Neither path downloads a prebuilt binary. Homebrew builds the tagged source. The script does the same build when <code>cargo</code> is already on the Mac. macOS asks for your password once, to install the service.</p>
+    <p class="sr-only" id="copy-status" role="status"></p>
+    <p class="install-note">Neither path downloads a prebuilt binary. Homebrew builds the tagged source. The script does the same build when <code>cargo</code> is already on the Mac. macOS asks for your password once, to install the service. The script does not add the command to your <code>PATH</code>: run it as <code style="overflow-wrap:anywhere">/Library/PrivilegedHelperTools/usb-android-tethering</code>.</p>
 
     <div class="cta-row">
       <a class="btn primary" href="https://github.com/frosty-universe/usb-android-tethering">
@@ -468,18 +480,18 @@
 
     <figure class="terminal reveal" aria-label="Example terminal session">
       <div class="term-bar" aria-hidden="true"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span><span class="term-title">zsh — usb-android-tethering</span></div>
-<pre class="term-body mono"><span class="t-p">~ ❯</span> <span class="t-c">brew install frosty-universe/usb-android-tethering/usb-android-tethering</span>
-<span class="t-ok">==&gt;</span> cargo install --locked <span class="t-m">(tagged source, this Mac's architecture)</span>
-<span class="t-p">~ ❯</span> <span class="t-c">sudo usb-android-tethering install</span>
-<span class="t-ok">==&gt;</span> Installing the background service…
-  <span class="t-ok">✔</span> Installed. Plug in your phone and turn on USB tethering.
+<pre class="term-body mono" tabindex="0" aria-label="Example terminal output"><span class="t-p">~ ❯</span> <span class="t-c">sudo usb-android-tethering install</span>
+<span class="t-m">…</span>
+<span class="t-m">2026-12-23 09:41:02.118</span> <span class="t-ok">INFO</span>  "USB Android Tethering" was added to System Settings → Network
 
 <span class="t-p">~ ❯</span> <span class="t-c">usb-android-tethering status</span>
-<span class="t-k">Background service:</span> installed, running
-<span class="t-k">Tether:            </span> <span class="t-ok">online</span> for 3s
+<span class="t-k">Background service:</span> installed, running (pid 4127)
+<span class="t-k">Tether:            </span> <span class="t-ok">online</span> for 12s (pid 4127)
 <span class="t-k">Interface:         </span> <span class="t-v">feth7070</span> <span class="t-m">(primary network)</span>
-<span class="t-k">Address:           </span> 192.168.211.47 via 192.168.211.44
-<span class="t-k">Phone:             </span> 04e8:6863 "SAMSUNG_Android" <span class="t-v">RNDIS</span>
+<span class="t-k">Address:           </span> 192.168.211.47 via 192.168.211.44  DNS 192.168.211.44
+<span class="t-k">Traffic:           </span> ↓ 18.4 MB  ↑ 1.2 MB
+<span class="t-k">Primary network:   </span> feth7070
+<span class="t-k">Phone:             </span> 04e8:6863 "SAMSUNG_Android" <span class="t-v">RNDIS</span> (bus 1 addr 4, ctrl if 0, data if 1)
 <span class="t-p">~ ❯</span> <span class="cursor" aria-hidden="true"></span></pre>
     </figure>
   </div>
@@ -587,7 +599,7 @@
       <span class="eyebrow">Compare</span>
       <h2 id="compare-h">HoRNDIS vs. tunnel-based tools vs. <span class="nowrap">usb-android-tethering</span></h2>
     </div>
-    <div class="glass table-wrap">
+    <div class="glass table-wrap" role="region" aria-labelledby="compare-h" tabindex="0">
       <table>
         <thead>
           <tr><th scope="col"><span class="sr-only">Capability</span></th><th scope="col">HoRNDIS (kext)</th><th scope="col">Tunnel-based (<code>utun</code>)</th><th scope="col" class="col-us">usb-android-tethering</th></tr>
@@ -610,7 +622,7 @@
       <h2 id="tetherkit-h">Against <a href="https://github.com/XiaoMiku01/TetherKit">TetherKit</a></h2>
       <p class="section-lead">TetherKit is also a userspace RNDIS driver on <code>feth</code> and BPF, with no kernel extension. The difference is what sits around that data path.</p>
     </div>
-    <div class="glass table-wrap">
+    <div class="glass table-wrap" role="region" aria-labelledby="tetherkit-h" tabindex="0">
       <table class="table-prose">
         <thead>
           <tr><th scope="col"><span class="sr-only">Point</span></th><th scope="col">TetherKit</th><th scope="col" class="col-us">usb-android-tethering</th></tr>
@@ -646,7 +658,7 @@
       <details class="glass"><summary>Does Android USB tethering work with a VPN on Mac?</summary>
         <p>Yes. usb-android-tethering presents the phone as a genuine Ethernet adapter, which macOS's Network framework reports as wired Ethernet, so VPN apps run over it like over any wired network. Tunnel-based tools create utun interfaces that VPN apps often ignore.</p></details>
       <details class="glass"><summary>Is it safe and free?</summary>
-        <p>It is free and open source (MIT or Apache-2.0). It contains no kernel code and opens no network ports. Releases attach no prebuilt binary. Uninstalling removes everything.</p></details>
+        <p>It is free and open source (MIT or Apache-2.0). It contains no kernel code and opens no network ports. Releases attach no prebuilt binary: Homebrew, or the install script if Rust is already installed, builds the tagged source. Uninstalling removes everything.</p></details>
     </div>
   </section>
 
@@ -688,10 +700,19 @@
     b.addEventListener("click", function () {
       var el = document.getElementById(b.dataset.copy);
       var text = el.textContent.replace(/^\s*\$\s*/, "").trim();
-      navigator.clipboard.writeText(text).then(function () {
-        label.textContent = "Copied!";
-        setTimeout(function () { label.textContent = "Copy"; }, 1600);
-      });
+      var status = document.getElementById("copy-status");
+      function done(short, spoken) {
+        label.textContent = short;
+        status.textContent = spoken;
+        setTimeout(function () { label.textContent = "Copy"; status.textContent = ""; }, 1600);
+      }
+      // Without clipboard access, select the command so it can be copied by hand.
+      function manual() {
+        getSelection().selectAllChildren(el);
+        done("Press \u2318C", "Command selected. Press Command C to copy.");
+      }
+      if (!navigator.clipboard) return manual();
+      navigator.clipboard.writeText(text).then(function () { done("Copied!", "Command copied."); }, manual);
     });
   });
   // Reveal sections as they scroll into view (skipped entirely when motion is reduced).

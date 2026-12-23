@@ -6,7 +6,7 @@ The short version: **if macOS runs on your Mac, this tool runs on your Mac.** It
 
 ## macOS versions
 
-The binary's deployment target is macOS 11.0 (visible as `minos 11.0` in its `LC_BUILD_VERSION` load command), so it loads on macOS 11 and later. The releases below are the ones the project documents and tests against.
+The project supports macOS 11 and later. An Apple silicon build has a deployment target of 11.0 (`minos 11.0` in its `LC_BUILD_VERSION` load command); an Intel build gets Rust's older default, 10.12, which does not mean older releases are supported. The releases below are the ones the project documents.
 
 | macOS | Latest release | Macs | Status |
 |---|---|---|---|
@@ -14,7 +14,7 @@ The binary's deployment target is macOS 11.0 (visible as `minos 11.0` in its `LC
 | **26 Tahoe** | 26.7.3 | Apple silicon and four Intel models | Verified end to end with a Samsung phone. Last release for Intel Macs. |
 | **15 Sequoia** | 15.8.3 | Apple silicon and Intel | Supported. |
 | **14 Sonoma** | 14.8.9 | Apple silicon and Intel | Supported. Apple no longer ships regular updates for it. |
-| **11 Big Sur to 13 Ventura** | (final releases) | Apple silicon and Intel | Expected to work (the binary's deployment target is 11.0), but not part of the documented test matrix. |
+| **11 Big Sur to 13 Ventura** | (final releases) | Apple silicon and Intel | Expected to work, but not part of the documented test matrix. |
 
 Nothing in the code branches on the macOS version. The features it depends on (`feth`, BPF, SystemConfiguration preferences, `launchctl bootstrap`) have existed for far longer than macOS 11.
 
@@ -39,7 +39,7 @@ Releases attach no binary. Homebrew and `install.sh` compile the tagged source f
 
 ## What the binary needs
 
-- macOS 11 or later (deployment target `minos 11.0`).
+- macOS 11 or later.
 - Root for `run`, `install`, `uninstall` and `cleanup`. `status`, `devices` and `probe` need no root.
 - A free `/dev/bpfN` device (the first 256 are tried).
 - The `feth7070` and `feth7071` interface names to be free. They are fixed so leftovers are recognisable.
@@ -52,7 +52,7 @@ Detection is by USB interface class, not a model list. A phone does not have to 
 | Phone / protocol | Handled by | Status |
 |---|---|---|
 | Android with **RNDIS** (Samsung, Xiaomi, OnePlus, OPPO/realme, vivo, Huawei/Honor, Motorola, Sony, LG, Nokia/HMD, ASUS, ZTE, Lenovo, Fairphone and others) | **This tool**, always | Verified end to end on Samsung. macOS has no RNDIS driver, so there is no alternative. |
-| Android with **CDC-NCM** (Pixel 6 and later, newer phones) | macOS's built-in driver if it claims the phone, otherwise **this tool** | The native path works on macOS. The userspace fallback is unit-tested only. |
+| Android with **CDC-NCM** (Pixel 6 and later, newer phones) | macOS's built-in driver if it claims the phone, otherwise **this tool** | The native path works on macOS. The userspace fallback is unit-tested only. If macOS claims the phone but creates no interface, see the [FAQ](FAQ.md#my-pixel-or-other-newer-phone-uses-ncm-does-it-need-this-tool); that path is not verified on hardware. |
 | Devices with **CDC-ECM** | macOS's built-in driver if it claims it, otherwise **this tool** | Unit-tested only. |
 | iPhone / iPad | macOS Personal Hotspot | Built into macOS. `devices` identifies it. |
 
@@ -67,5 +67,5 @@ The NCM/ECM userspace fallback has not been tested on hardware, because no phone
 ## Not compatible
 
 - **iOS devices as tethering targets.** macOS handles Personal Hotspot natively; this tool does not drive it.
-- **Phones whose tethering interface is claimed by another driver** (an old HoRNDIS or DroidTether install, for example). Remove the other driver; this tool will not detach it.
+- **Phones whose tethering interface is claimed by another driver** (an old HoRNDIS or DroidTether install, for example). Remove the other driver. The tool tries to detach an RNDIS holder, which may not succeed, and never detaches NCM or ECM drivers.
 - **Windows, Linux or BSD.** The program uses macOS-only interfaces (`feth`, BPF, `scutil`, launchd).

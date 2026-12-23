@@ -35,6 +35,8 @@ jobs:
     steps:
       # Actions are pinned to commit SHAs (tag in the trailing comment).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # nothing here pushes to this repository
 
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
@@ -55,9 +57,10 @@ jobs:
 
       - name: Validate packaging scripts
         run: |
-          for script in install.sh scripts/check-install.sh scripts/brew/update-tap.sh scripts/bench.sh scripts/merge-claude-md.sh; do
+          for script in install.sh scripts/check-install.sh scripts/brew/update-tap.sh scripts/merge-claude-md.sh; do
             sh -n "$script"
           done
+          zsh -n scripts/bench.sh
           sh install.sh --help > /dev/null
 
       - name: Build (release)

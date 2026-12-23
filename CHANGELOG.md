@@ -6,6 +6,45 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-23
+
+Checked by unit tests, fuzzing of every parser that reads phone data, and macOS CI. **This version has not been tried with a real phone yet.** If it misbehaves, please [report it](https://github.com/frosty-universe/usb-android-tethering/issues) and go back to v0.2.1.
+
+### Security
+
+- `install` copies only the program's contents into a new root-owned file. The old copy could keep the original file's owner and access list on macOS, which left a moment in which that user could change a program about to run as root.
+- `adb` is run from the exact path that was checked, and only from directories that other users cannot write to.
+- A hostile USB device can no longer send terminal control codes through its name, turn one NCM block into thousands of frames, or fill memory with queued DHCP replies.
+- The log file cannot be swapped for a link between the check and the open.
+- `serde` updated from 1.0.229, which its authors withdrew, to 1.0.230. `cargo audit` reports nothing.
+
+### Fixed
+
+- **Phones that stall on NCM recover** ([#12](https://github.com/frosty-universe/usb-android-tethering/issues/12)). An adb attempt that never reached the phone no longer uses up a turn, is logged, and is retried after about 2 s. The USB function that last worked for a phone is tried first; otherwise `rndis` gets three turns out of four. If macOS claims an NCM phone but creates no network interface within about 15 s, `devices` and the log say so and the phone is switched to RNDIS over adb.
+- A hung or very chatty `adb`, `ioreg` or `scutil` can no longer block the daemon.
+- The network service order is never written back incomplete, and a failed `scutil` query is no longer taken for a deleted service or a lost address.
+- Two instances starting together, or a start during crash cleanup, can no longer remove each other's interfaces.
+- NCM: the phone's alignment remainder applies to the datagram's payload, and odd alignment values no longer drop full-size frames.
+- RNDIS: device keepalives are answered, invalid phone MAC addresses are rejected, and the last message in a transfer is padded to the phone's alignment.
+- Data that arrives in a USB transfer as it times out is delivered instead of dropped, and an endpoint that keeps failing ends the session instead of spinning.
+- NCM and ECM receive buffers are a multiple of the USB packet size, so a full last packet cannot overflow them.
+- Stopping no longer waits up to 5 s when the phone has stopped taking data, and a slow RNDIS phone gets the full 5 s to answer.
+- `install` works again after `launchctl disable`, and suggested commands use the path the program was started with.
+- BPF errors report the real cause, and truncated captures are dropped instead of sent on.
+- `install` creates `/Library/PrivilegedHelperTools` when it is missing, refuses it if it is a symlink, and restores the previous service if the new one does not start.
+- Log rotation no longer follows symlinks, and output to a closed pipe no longer panics.
+- `install.sh` runs nothing if its download is cut short, and prints the full path of the installed command. `bench.sh` measures the daemon rather than its `sudo` wrapper.
+- Documentation, the website's example output and its preview image corrected where they no longer matched the program.
+
+### Changed
+
+- **Faster connection.** The DHCP readiness check retransmits after 0.5 s instead of 4 s, and the address macOS obtains is noticed within about 100 ms instead of up to 500 ms.
+- The USB and transmit threads run at macOS's interactive priority, and the transmit queue no longer locks a mutex or allocates per transfer.
+- DHCP restarts after a lost address back off from 30 s to 5 minutes, because each one disturbs other network clients.
+- `devices --json` reports `native_status` for phones that a macOS driver has claimed.
+- Every dependency is at its newest version that supports Rust 1.88, including `libc` 0.2.192, `ctrlc` 3.5.4 and `serde_json` 1.0.157. `codeql-action` is at 4.39.6.
+- A pre-release tag is published as a pre-release and leaves the Homebrew tap alone.
+
 ## [0.2.1] - 2026-11-20
 
 ### Changed
@@ -78,7 +117,8 @@ First public release.
 - **Documentation:** README with a step-by-step guide, architecture, performance methodology, contributing guide, security policy.
 - **Continuous integration** on Apple Silicon and Intel runners and on the minimum supported Rust version (1.88).
 
-[Unreleased]: https://github.com/frosty-universe/usb-android-tethering/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/frosty-universe/usb-android-tethering/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/frosty-universe/usb-android-tethering/releases/tag/v0.3.0
 [0.2.1]: https://github.com/frosty-universe/usb-android-tethering/releases/tag/v0.2.1
 [0.2.0]: https://github.com/frosty-universe/usb-android-tethering/releases/tag/v0.2.0
 [0.1.0]: https://github.com/frosty-universe/usb-android-tethering/releases/tag/v0.1.0

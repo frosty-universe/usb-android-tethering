@@ -32,6 +32,7 @@ if [ -z "$version" ]; then
   version=$(printf '%s\n' "$release_json" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -1)
 fi
 case $version in
+  *[!0-9A-Za-z.+-]*) fail "version must look like vX.Y.Z (got '$version')" ;;
   v[0-9]*) ;;
   *) fail "could not determine a release tag (got '${version:-}')" ;;
 esac
