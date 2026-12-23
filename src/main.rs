@@ -24,7 +24,7 @@ mod tether;
 mod usbio;
 mod usbnet;
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, CommandFactory, Parser, Subcommand};
 use log::{error, info, warn};
 use serde_json::json;
 use std::io::Write;
@@ -43,7 +43,13 @@ use std::time::Duration;
         sudo usb-android-tethering\n\n\
         or install it once so it runs automatically in the background:\n\n    \
         sudo usb-android-tethering install",
-    after_help = "Run without a command to connect now and keep reconnecting (same as `run`)."
+    after_help = "Run without a command to connect now and keep reconnecting (same as `run`).\n\n\
+        Exit status:\n  \
+        0    success, or stopped with Ctrl+C (`status` also when nothing is running)\n  \
+        1    failed; the message says why (`run --once` and `probe`: no working link)\n  \
+        2    invalid command line, or the --log-file cannot be opened\n  \
+        130  forced to quit by a second Ctrl+C\n\n\
+        Reporting a problem? Run `usb-android-tethering diagnose` and paste its output."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -64,7 +70,7 @@ struct Cli {
 
 #[derive(Args, Clone, Default)]
 struct RunArgs {
-    /// Exit when the phone disconnects instead of waiting for it to come back
+    /// Exit when the phone disconnects instead of waiting for it to come back (`run` only)
     #[arg(long)]
     once: bool,
     /// Add the phone after your other networks instead of before them (used only as a fallback)
@@ -138,6 +144,61 @@ fn program() -> String {
     }
 }
 
+fn report_hint(program: &str) -> String {
+    format!("to report a problem, run `{program} diagnose` and paste its output")
+}
+
+/// Whether the tether described by the status file is the launchd job, not a foreground run.
+fn is_service(status: &serde_json::Value, daemon: Option<u32>) -> bool {
+    daemon.is_some_and(|p| status["pid"] == p)
+}
+
+/// Who is already tethering, and what to do about it.
+fn running_advice(status: &serde_json::Value, service: bool, program: &str) -> String {
+    let pid = &status["pid"];
+    if service {
+        format!(
+            "the background service (pid {pid}) is already running; see `{program} status` \
+             (`sudo {program} uninstall` removes it)"
+        )
+    } else {
+        format!("already running (pid {pid}); stop it with Ctrl+C in its terminal first")
+    }
+}
+
+/// What `status` tells the user to do next, if anything. `phase` is the running tether's phase
+/// and its age in seconds; `hinted` means the phone lines already carry their own advice.
+fn next_step(
+    program: &str,
+    installed: bool,
+    daemon_up: bool,
+    phase: Option<(&str, u64)>,
+    ready: bool,
+    hinted: bool,
+) -> Option<String> {
+    if installed && !daemon_up && phase.is_none() {
+        return Some(format!(
+            "restart the service with `sudo {program} install`; if it stops again, see {} \
+             and run `{program} diagnose`",
+            launchd::LOG
+        ));
+    }
+    if phase.is_some_and(|(p, _)| p == "online") || (hinted && !ready) {
+        return None;
+    }
+    if !ready {
+        return Some("connect the phone with a USB data cable and turn on USB tethering".into());
+    }
+    match phase {
+        None => Some(format!("start tethering with `sudo {program}`")),
+        // A new session needs a few seconds; only a stuck one calls for action.
+        Some((_, age)) if age >= 30 => Some(format!(
+            "unplug and replug the phone; if it stays like this, run `{program} diagnose`"
+        )),
+        Some(_) => None,
+    }
+}
+
 #[derive(Subcommand)]
 enum Cmd {
     /// Connect now and keep reconnecting; the default command (requires root)
@@ -204,12 +265,8 @@ fn cmd_run(a: &RunArgs) -> bool {
         return false;
     }
     if let Some(v) = state::read().filter(|v| v["pid"] != std::process::id()) {
-        let service = if launchd::is_installed() {
-            format!(" as the background service; see `{} status`", program())
-        } else {
-            String::new()
-        };
-        error!("already running (pid {}){service}", v["pid"]);
+        let service = is_service(&v, launchd::daemon_pid());
+        error!("{}", running_advice(&v, service, &program()));
         return false;
     }
     // Two starts at the same moment both pass the check above. The wait covers the crash guard
@@ -233,17 +290,20 @@ fn cmd_run(a: &RunArgs) -> bool {
         no_primary: a.no_primary,
         no_adb: a.no_adb,
     };
-    let ok = tether::run(&opts);
+    // Without `--once` only Ctrl+C or launchd ends the run, so an earlier failed session is
+    // not the outcome.
+    let ok = tether::run(&opts) || !a.once;
     info!("stopped; network settings restored");
+    if !ok {
+        info!("{}", report_hint(&program()));
+    }
     ok
 }
 
 fn cmd_probe() -> bool {
     if let Some(v) = state::read() {
-        error!(
-            "a tether is already using the phone (pid {}); stop it first, then probe",
-            v["pid"]
-        );
+        let service = is_service(&v, launchd::daemon_pid());
+        error!("{}", running_advice(&v, service, &program()));
         return false;
     }
     install_signal_handler();
@@ -257,16 +317,27 @@ fn cmd_probe() -> bool {
             "probe OK — the phone link works. Start it with: sudo {}",
             program()
         );
+    } else if !tether::STOP.load(Ordering::Relaxed) {
+        info!(
+            "probe failed; `{} devices` shows what is attached; {}",
+            program(),
+            report_hint(&program())
+        );
     }
     ok
 }
 
-fn ago(secs: u64) -> String {
+/// Seconds since a Unix time.
+fn age(since: u64) -> u64 {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let d = now.saturating_sub(secs);
+    now.saturating_sub(since)
+}
+
+fn ago(secs: u64) -> String {
+    let d = age(secs);
     match d {
         0..60 => format!("{d}s"),
         60..3600 => format!("{}m {}s", d / 60, d % 60),
@@ -289,12 +360,13 @@ fn cmd_status(as_json: bool) -> bool {
     // An enumeration failure is not "no phone": say so instead of implying the cable is out.
     let usb_error = usb.as_ref().err().map(|e| format!("{e:#}"));
     let installed = launchd::is_installed();
+    let daemon = launchd::daemon_pid();
     if as_json {
         say!(
             "{}",
             json!({
                 "service_installed": installed,
-                "daemon_pid": launchd::daemon_pid(),
+                "daemon_pid": daemon,
                 "running": st,
                 "primary_interface": primary,
                 "tethering_devices": devices,
@@ -305,7 +377,7 @@ fn cmd_status(as_json: bool) -> bool {
     }
     say!(
         "Background service: {}",
-        match (installed, launchd::daemon_pid()) {
+        match (installed, daemon) {
             (true, Some(p)) => format!("installed, running (pid {p})"),
             (true, None) => "installed, not running".into(),
             (false, _) => format!("not installed (enable with: sudo {} install)", program()),
@@ -357,10 +429,13 @@ fn cmd_status(as_json: bool) -> bool {
     );
     if let Some(e) = usb_error {
         say!("Phone:              USB enumeration failed: {e}");
+        say!("Next:               {}", report_hint(&program()));
         return false;
     }
+    let mut hinted = false;
     if devices.is_empty() {
         let hints = usbnet::hints();
+        hinted = !hints.is_empty();
         let native = |h: &usbnet::Hint| matches!(h, usbnet::Hint::Native { .. });
         if hints.iter().any(native) && st.as_ref().is_some_and(|v| v["phase"] == "online") {
             // This process cannot tell which driver has an NCM/ECM phone; the tether can.
@@ -376,6 +451,21 @@ fn cmd_status(as_json: bool) -> bool {
     } else {
         devices.iter().for_each(|d| say!("Phone:              {d}"));
     }
+    let phase = st.as_ref().map(|v| {
+        let since = v["since"].as_u64().unwrap_or(0);
+        (v["phase"].as_str().unwrap_or("?"), age(since))
+    });
+    let step = next_step(
+        &program(),
+        installed,
+        daemon.is_some(),
+        phase,
+        !devices.is_empty(),
+        hinted,
+    );
+    if let Some(step) = step {
+        say!("Next:               {step}");
+    }
     true
 }
 
@@ -384,6 +474,10 @@ fn cmd_devices(as_json: bool) -> bool {
         Ok(f) => f,
         Err(e) => {
             error!("USB enumeration failed: {e:#}");
+            info!("{}", report_hint(&program()));
+            if as_json {
+                say!("{}", json!({ "usb_error": format!("{e:#}") }));
+            }
             return false;
         }
     };
@@ -398,13 +492,19 @@ fn cmd_devices(as_json: bool) -> bool {
         return true;
     }
     if found.is_empty() && hints.is_empty() {
-        say!("No Android phone found. Connect it with a data cable (not charge-only).");
+        say!(
+            "No Android phone found. Connect it with a data cable (not charge-only) and turn on \
+             USB tethering."
+        );
     }
     for f in &found {
         say!("✔ ready: {}", f.describe());
     }
     for h in &hints {
         say!("• {}", h.describe());
+    }
+    if !found.is_empty() && !launchd::is_installed() && state::read().is_none() {
+        say!("Next: start tethering with `sudo {}`", program());
     }
     true
 }
@@ -413,22 +513,12 @@ fn cmd_install(a: &RunArgs, verbose: u8, log_file: Option<&std::path::Path>) -> 
     if !require_root("install") {
         return false;
     }
-    if a.once {
-        error!(
-            "`--once` does not work with the background service, which always waits for the phone; \
-             use `sudo {} run --once` instead",
-            program()
-        );
-        return false;
-    }
     if log_file.is_some_and(|p| p != std::path::Path::new(launchd::LOG)) {
         warn!("the background service always logs to {}", launchd::LOG);
     }
-    if let Some(v) = state::read().filter(|_| !launchd::is_installed()) {
-        error!(
-            "a foreground instance is running (pid {}); stop it with Ctrl+C, then run install again",
-            v["pid"]
-        );
+    // Also when installed: the new job cannot start while a foreground run holds the phone.
+    if let Some(v) = state::read().filter(|v| !is_service(v, launchd::daemon_pid())) {
+        error!("{}", running_advice(&v, false, &program()));
         return false;
     }
     match launchd::install(&a.to_args(), verbose, !a.no_primary) {
@@ -447,10 +537,13 @@ fn cmd_install(a: &RunArgs, verbose: u8, log_file: Option<&std::path::Path>) -> 
                 launchd::LOG,
                 quote(installed_program(&argv0))
             );
+            info!("next: connect the phone with a USB data cable and turn on USB tethering");
             true
         }
         Err(e) => {
             error!("install failed: {e:#}");
+            let argv0 = argv().into_iter().next().unwrap_or_default();
+            info!("{}", report_hint(&quote(installed_program(&argv0))));
             false
         }
     }
@@ -471,6 +564,7 @@ fn cmd_uninstall(purge: bool) -> bool {
         }
         Err(e) => {
             error!("uninstall failed: {e:#}");
+            info!("{}", report_hint(&program()));
             false
         }
     }
@@ -481,10 +575,8 @@ fn cmd_cleanup() -> bool {
         return false;
     }
     if let Some(v) = state::read() {
-        error!(
-            "a tether is running (pid {}); stop it instead of cleaning up",
-            v["pid"]
-        );
+        let service = is_service(&v, launchd::daemon_pid());
+        error!("{}", running_advice(&v, service, &program()));
         return false;
     }
     let _lock = match state::lock(Duration::ZERO) {
@@ -520,6 +612,15 @@ fn main() -> ExitCode {
         Cmd::Devices { json } => cmd_devices(json),
         Cmd::Probe => cmd_probe(),
         Cmd::Install(a) => {
+            if a.once {
+                Cli::command()
+                    .error(
+                        clap::error::ErrorKind::ArgumentConflict,
+                        "`--once` does not work with the background service, which always waits \
+                         for the phone; use `run --once` instead",
+                    )
+                    .exit();
+            }
             if cli.quiet {
                 warn!(
                     "the background service always logs at info level; `--quiet` only applies now"
@@ -564,6 +665,41 @@ mod tests {
         assert_eq!(
             sudo_hint(&argv),
             "sudo usb-android-tethering -vv --log-file '/tmp/my log' uninstall --purge"
+        );
+    }
+
+    #[test]
+    fn a_foreground_run_is_not_called_the_service() {
+        let status = json!({"pid": 7});
+        assert!(is_service(&status, Some(7)));
+        assert!(!is_service(&status, Some(8)));
+        assert!(!is_service(&status, None));
+        assert!(running_advice(&status, false, "x").contains("Ctrl+C"));
+        assert!(running_advice(&status, true, "x").contains("x status"));
+    }
+
+    #[test]
+    fn status_names_the_next_step() {
+        let step = |installed, up, phase, ready, hinted| {
+            next_step("x", installed, up, phase, ready, hinted).unwrap_or_default()
+        };
+        assert!(step(true, false, None, true, false).contains("sudo x install"));
+        assert!(step(false, false, None, false, false).contains("data cable"));
+        assert!(step(false, false, None, true, false).contains("`sudo x`"));
+        assert!(step(true, true, Some(("connecting", 90)), true, false).contains("x diagnose"));
+        // Nothing to add: working, still starting, or the phone line already says what to do.
+        assert_eq!(step(true, true, Some(("online", 90)), false, true), "");
+        assert_eq!(step(true, true, Some(("connecting", 5)), true, false), "");
+        assert_eq!(step(true, true, Some(("waiting", 90)), false, true), "");
+    }
+
+    #[test]
+    fn help_is_consistent_and_names_diagnose() {
+        Cli::command().debug_assert();
+        let help = Cli::command().render_help().to_string();
+        assert!(
+            help.contains("Exit status:") && help.contains("diagnose"),
+            "{help}"
         );
     }
 
