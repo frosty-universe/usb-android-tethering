@@ -32,7 +32,7 @@ You can expect an acknowledgement within **5 days** and a first assessment withi
 | Frames from macOS on the virtual NIC | Trusted (local kernel) | Filtered in the kernel to IPv4 and ARP |
 | Command-line arguments | Local user | Parsed by clap. Commands that change the system require root. |
 | Values read from macOS and pasted into `scutil` scripts (network location path, interface name) | Semi-trusted (system configuration) | Validated against a fixed character set and refused outright if they don't match, rather than escaped. The service name is quoted, with `"` and `\` escaped. `scutil` failures are detected from its own output because it exits 0 on some errors. |
-| `adb` binary (optional) | **User-writable location** | Never executed as root. Under `sudo` or launchd it runs as the logged-in console user, only if owned by root or that user and not group- or world-writable. |
+| `adb` binary (optional) | **User-writable location** | Never executed as root. Under `sudo` or launchd it runs as the logged-in console user, only if owned by root or that user and not group- or world-writable, and only from directories other users cannot write to (macOS's `admin` group excepted, as Homebrew needs). The checked path is the one executed. |
 
 ### What runs as root, and why
 
