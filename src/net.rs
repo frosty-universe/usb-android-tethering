@@ -235,6 +235,42 @@ mod tests {
     }
 
     #[test]
+    fn parsers_survive_random_input() {
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        let mut rand = move |n: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % n as u64) as usize
+        };
+        let base = udp_ipv4(
+            Ipv4Addr::new(10, 0, 0, 1),
+            Ipv4Addr::new(10, 0, 0, 2),
+            67,
+            68,
+            &[7; 40],
+        );
+        for _ in 0..50_000 {
+            // Corrupt a valid packet so the deeper length checks are reached.
+            let mut p = base.clone();
+            for _ in 0..rand(4) {
+                let at = rand(28);
+                p[at] = rand(256) as u8;
+            }
+            p.truncate(rand(p.len() + 1));
+            if let Some(d) = udp_payload_to(&p, 68) {
+                assert!(d.len() + 28 <= p.len());
+            }
+            if let Some(t) = trim_ipv4(&p) {
+                assert!((20..=p.len()).contains(&t.len()));
+            }
+            if let Some(eth) = parse_eth(&p) {
+                assert_eq!(eth.payload.len(), p.len() - ETH_HDR);
+            }
+        }
+    }
+
+    #[test]
     fn trim_ipv4_rejects_bad_lengths() {
         let p = udp_ipv4(
             Ipv4Addr::new(10, 0, 0, 1),

@@ -184,18 +184,15 @@ impl Feth {
     }
 
     fn open_bpf(&mut self) -> Result<()> {
-        let fd = (0..256)
-            .find_map(|i| {
-                let path = CString::new(format!("/dev/bpf{i}")).ok()?;
-                let fd = unsafe {
-                    libc::open(
-                        path.as_ptr(),
-                        libc::O_RDWR | libc::O_CLOEXEC | libc::O_NONBLOCK,
-                    )
-                };
-                (fd >= 0).then(|| unsafe { OwnedFd::from_raw_fd(fd) })
-            })
-            .context("no free /dev/bpf device")?;
+        let fd = first_free_bpf(|path| {
+            let path = CString::new(path)?;
+            let flags = libc::O_RDWR | libc::O_CLOEXEC | libc::O_NONBLOCK;
+            let fd = unsafe { libc::open(path.as_ptr(), flags) };
+            if fd < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+        })?;
         let raw = fd.as_raw_fd();
         let one: libc::c_uint = 1;
         let zero: libc::c_uint = 0;
@@ -330,11 +327,29 @@ impl Feth {
     }
 }
 
+/// Only EBUSY means "try the next one": macOS creates nodes on demand, so any other error
+/// (not root, no such node) is the real failure and must be reported.
+fn first_free_bpf<T>(mut open: impl FnMut(&str) -> io::Result<T>) -> Result<T> {
+    for i in 0..256 {
+        let path = format!("/dev/bpf{i}");
+        match open(&path) {
+            Ok(fd) => return Ok(fd),
+            Err(e) if e.raw_os_error() == Some(libc::EBUSY) => {}
+            Err(e) => return Err(e).with_context(|| format!("open {path}")),
+        }
+    }
+    bail!("every /dev/bpf device is busy")
+}
+
 /// Splits a BPF read into frames: `bpf_hdr { timeval32 tstamp; u32 caplen; u32 datalen; u16 hdrlen; }`
 /// plus data, each record padded to 4 bytes (BPF_WORDALIGN).
 fn parse_bpf(buf: &[u8], frames: &mut Vec<Range<usize>>) {
     let mut off = 0;
-    while let (Some(caplen), Some(hdrlen)) = (u32_at(buf, off + 8), u16_at(buf, off + 16)) {
+    while let (Some(caplen), Some(datalen), Some(hdrlen)) = (
+        u32_at(buf, off + 8),
+        u32_at(buf, off + 12),
+        u16_at(buf, off + 16),
+    ) {
         let (caplen, hdrlen) = (caplen as usize, hdrlen as usize);
         let start = off + hdrlen;
         let Some(end) = start.checked_add(caplen) else {
@@ -344,7 +359,10 @@ fn parse_bpf(buf: &[u8], frames: &mut Vec<Range<usize>>) {
         if hdrlen < 18 || end > buf.len() {
             break;
         }
-        frames.push(start..end);
+        // A frame the kernel cut short must not reach the phone as if it were whole.
+        if caplen >= datalen as usize {
+            frames.push(start..end);
+        }
         off = end.next_multiple_of(4);
     }
 }
@@ -444,6 +462,74 @@ mod tests {
         parse_bpf(&buf, &mut frames);
         assert_eq!(frames, vec![18..21, 42..43]);
         assert_eq!(&buf[frames[1].clone()], &[9]);
+    }
+
+    #[test]
+    fn parse_bpf_drops_truncated_frames_and_keeps_going() {
+        let mut buf = record(&[1; 20]);
+        buf[12..16].copy_from_slice(&9000u32.to_ne_bytes());
+        let next = buf.len() + 18;
+        buf.extend(record(&[2; 14]));
+        let mut frames = Vec::new();
+        parse_bpf(&buf, &mut frames);
+        assert_eq!(frames, vec![next..next + 14]);
+    }
+
+    #[test]
+    fn parse_bpf_survives_random_input() {
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut rand = move |n: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % n as u64) as usize
+        };
+        for _ in 0..20_000 {
+            let mut buf = Vec::new();
+            for _ in 0..rand(5) {
+                // Mostly plausible records, so parsing gets past the first header.
+                let data = vec![0u8; rand(80)];
+                let mut r = record(&data);
+                if rand(3) == 0 {
+                    let at = 8 + rand(10);
+                    r[at] = rand(256) as u8;
+                }
+                buf.extend(r);
+            }
+            buf.truncate(rand(buf.len() + 1));
+            buf.extend((0..rand(32)).map(|_| rand(256) as u8));
+            let mut frames = Vec::new();
+            parse_bpf(&buf, &mut frames);
+            let mut prev = 0;
+            for f in frames {
+                assert!(f.start >= prev + 18 && f.start <= f.end && f.end <= buf.len());
+                prev = f.end;
+            }
+        }
+    }
+
+    #[test]
+    fn bpf_open_skips_only_busy_devices() {
+        let fail = |code| Err::<String, _>(io::Error::from_raw_os_error(code));
+        let got = first_free_bpf(|p| match p {
+            "/dev/bpf2" => Ok(p.to_owned()),
+            _ => fail(libc::EBUSY),
+        });
+        assert_eq!(got.unwrap(), "/dev/bpf2");
+
+        let mut tried = 0;
+        let err = first_free_bpf(|_| {
+            tried += 1;
+            fail(libc::EACCES)
+        })
+        .unwrap_err();
+        assert_eq!(tried, 1);
+        assert_eq!(err.to_string(), "open /dev/bpf0");
+        let cause = err.downcast_ref::<io::Error>().unwrap();
+        assert_eq!(cause.raw_os_error(), Some(libc::EACCES));
+
+        let err = first_free_bpf(|_| fail(libc::EBUSY)).unwrap_err();
+        assert!(err.to_string().contains("busy"));
     }
 
     #[test]
