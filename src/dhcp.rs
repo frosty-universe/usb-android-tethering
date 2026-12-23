@@ -269,7 +269,16 @@ pub fn acquire(link: &Link, rx: &Receiver<Vec<u8>>) -> Result<Lease> {
             }
         }
     }
-    bail!("no DHCP lease from the phone (is USB tethering switched on?)")
+    bail!(no_lease(link.is_alive()))
+}
+
+/// An unplug or stop must not be reported as a phone with tethering switched off.
+fn no_lease(link_alive: bool) -> &'static str {
+    if link_alive {
+        "no DHCP lease from the phone (is USB tethering switched on?)"
+    } else {
+        "DHCP check interrupted: the phone disconnected or the driver is stopping"
+    }
 }
 
 #[cfg(test)]
@@ -316,6 +325,12 @@ mod tests {
     fn sent(msg: &[u8]) -> (u8, u32) {
         assert_eq!(msg[240..242], [53, 1]);
         (msg[242], u32::from_be_bytes(msg[4..8].try_into().unwrap()))
+    }
+
+    #[test]
+    fn interrupted_check_does_not_blame_tethering() {
+        assert!(no_lease(true).contains("tethering"));
+        assert!(!no_lease(false).contains("tethering"));
     }
 
     #[test]
