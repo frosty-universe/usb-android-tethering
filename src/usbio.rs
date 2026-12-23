@@ -121,7 +121,9 @@ pub fn change_count() -> u64 {
 
 type Fatal = Box<dyn Fn(&str) + Send + Sync>;
 type OnData = Box<dyn Fn(&[u8]) + Send + Sync>;
-type Transfers = (Vec<*mut ffi::libusb_transfer>, Vec<Box<[u8]>>);
+/// Buffers are `Vec`, not `Box`: moving a `Box` re-asserts unique access and would
+/// invalidate the pointer libusb holds.
+type Transfers = (Vec<*mut ffi::libusb_transfer>, Vec<Vec<u8>>);
 
 fn status_name(s: i32) -> &'static str {
     match s {
@@ -151,6 +153,10 @@ fn check_geometry(count: usize, size: usize) -> Result<()> {
 const RX_TIMEOUT_MS: u32 = 30_000;
 
 /// Allocates `count` bulk transfers with `size`-byte buffers on `ep`. `timeout_ms` 0 = forever.
+///
+/// # Safety
+/// `handle` and `user_data` must stay valid until every transfer has been freed (or leaked),
+/// and the returned buffers must live at least as long as their transfers.
 unsafe fn alloc(
     handle: *mut ffi::libusb_device_handle,
     ep: u8,
@@ -164,13 +170,16 @@ unsafe fn alloc(
     let mut ts = Vec::with_capacity(count);
     let mut bufs = Vec::with_capacity(count);
     for _ in 0..count {
+        // SAFETY: no preconditions; zero isochronous packets for a bulk transfer.
         let t = unsafe { ffi::libusb_alloc_transfer(0) };
         if t.is_null() {
+            // SAFETY: allocated above and never submitted.
             ts.iter()
                 .for_each(|&t| unsafe { ffi::libusb_free_transfer(t) });
             bail!("libusb_alloc_transfer failed");
         }
-        let mut buf = vec![0u8; size].into_boxed_slice();
+        let mut buf = vec![0u8; size];
+        // SAFETY: `t` is non-null, freshly allocated and not yet shared with libusb.
         unsafe {
             (*t).dev_handle = handle;
             (*t).endpoint = ep;
@@ -200,6 +209,8 @@ fn drain(ts: &[*mut ffi::libusb_transfer], inflight: &AtomicUsize) -> bool {
     loop {
         // Repeat the cancel: a receive callback can resubmit just after a single pass.
         for &t in ts {
+            // SAFETY: not freed until after drain; libusb locks against a concurrent
+            // completion or resubmission.
             unsafe { ffi::libusb_cancel_transfer(t) }; // NOT_FOUND for idle ones is fine
         }
         if inflight.load(Ordering::Acquire) == 0 {
@@ -221,15 +232,16 @@ struct RxShared {
     barren: AtomicUsize,
 }
 
-/// Keeps `count` bulk-IN transfers queued; every completed buffer goes to `on_data` (called on
-/// the USB event thread) and the transfer is resubmitted immediately.
+/// Keeps `count` bulk-IN transfers queued; every completed buffer goes to `on_data` and the
+/// transfer is resubmitted. Callbacks run on whichever thread is handling libusb events.
 pub struct RxRing {
     shared: Arc<RxShared>,
     ts: Vec<*mut ffi::libusb_transfer>,
-    bufs: Vec<Box<[u8]>>,
+    bufs: Vec<Vec<u8>>,
 }
 
-// The raw transfer pointers are only touched by libusb and by Drop after draining.
+// SAFETY: libusb's transfer calls are thread-safe, the ring has no thread affinity, and the
+// state shared with callbacks is Send + Sync.
 unsafe impl Send for RxRing {}
 
 /// What a completed receive transfer means for the ring.
@@ -279,6 +291,8 @@ fn rx_stuck(status: i32, barren: &AtomicUsize) -> bool {
 }
 
 extern "system" fn rx_done(t: *mut ffi::libusb_transfer) {
+    // SAFETY: libusb has handed `t` back, so until resubmission nothing else writes to it or its
+    // buffer. `user_data` outlives it: Drop frees only once `inflight` is 0, else leaks both.
     unsafe {
         let sh = &*((*t).user_data as *const RxShared);
         let status = (*t).status;
@@ -332,9 +346,12 @@ impl RxRing {
             barren: AtomicUsize::new(0),
         });
         let ud = Arc::as_ptr(&shared) as *mut c_void;
+        // SAFETY: the ring owns `shared` and the buffers; the caller keeps `handle` open for
+        // the ring's lifetime (captured by the callbacks, so a leak keeps it open too).
         let (ts, bufs) = unsafe { alloc(handle, ep, count, size, RX_TIMEOUT_MS, rx_done, ud)? };
         for (i, &t) in ts.iter().enumerate() {
             shared.inflight.fetch_add(1, Ordering::AcqRel);
+            // SAFETY: fully filled in by `alloc` and submitted once.
             let rc = unsafe { ffi::libusb_submit_transfer(t) };
             if rc != 0 {
                 shared.inflight.fetch_sub(1, Ordering::AcqRel);
@@ -353,6 +370,7 @@ impl Drop for RxRing {
     fn drop(&mut self) {
         self.shared.stopping.store(true, Ordering::Release);
         if drain(&self.ts, &self.shared.inflight) {
+            // SAFETY: every callback has run without resubmitting, so libusb owns none.
             self.ts
                 .iter()
                 .for_each(|&t| unsafe { ffi::libusb_free_transfer(t) });
@@ -386,13 +404,16 @@ pub struct TxPool {
     shared: Arc<TxShared>,
     free: Receiver<usize>,
     ts: Vec<*mut ffi::libusb_transfer>,
-    bufs: Vec<Box<[u8]>>,
+    bufs: Vec<Vec<u8>>,
     size: usize,
 }
 
+// SAFETY: as for `RxRing`; `&mut self` in `send` keeps buffer access exclusive.
 unsafe impl Send for TxPool {}
 
 extern "system" fn tx_done(t: *mut ffi::libusb_transfer) {
+    // SAFETY: libusb has handed `t` back and no longer touches it after this callback, so it may
+    // be reused at once. `user_data` outlives it: Drop waits for `inflight` 0, else leaks.
     unsafe {
         let sh = &*((*t).user_data as *const TxShared);
         let s = (*t).status;
@@ -440,6 +461,8 @@ impl TxPool {
             on_fatal: Box::new(on_fatal),
         });
         let ud = Arc::as_ptr(&shared) as *mut c_void;
+        // SAFETY: the pool owns `shared` and the buffers; the caller keeps `handle` open for
+        // the pool's lifetime (captured by `on_fatal`, so a leak keeps it open too).
         let (ts, bufs) = unsafe { alloc(handle, ep, count, size, 0, tx_done, ud)? };
         for &t in &ts {
             shared.give_back(t);
@@ -465,14 +488,18 @@ impl TxPool {
             bail!("USB link is down");
         }
         let t = wait_free(&self.free, Duration::from_secs(5), alive)? as *mut ffi::libusb_transfer;
+        // SAFETY: a transfer from `free` is not in flight and `&mut self` makes us its only
+        // user; its buffer is `size` bytes.
         let buf = unsafe { std::slice::from_raw_parts_mut((*t).buffer, self.size) };
         let n = fill(buf).min(self.size);
         if n == 0 {
             self.shared.give_back(t);
             return Ok(());
         }
+        // SAFETY: still ours until submitted.
         unsafe { (*t).length = n as i32 };
         self.shared.inflight.fetch_add(1, Ordering::AcqRel);
+        // SAFETY: filled in above; the buffer is not touched again until `tx_done` returns it.
         let rc = unsafe { ffi::libusb_submit_transfer(t) };
         if rc != 0 {
             self.shared.inflight.fetch_sub(1, Ordering::AcqRel);
@@ -487,6 +514,7 @@ impl Drop for TxPool {
     fn drop(&mut self) {
         self.shared.stopping.store(true, Ordering::Release);
         if drain(&self.ts, &self.shared.inflight) {
+            // SAFETY: every callback has run, so libusb owns none.
             self.ts
                 .iter()
                 .for_each(|&t| unsafe { ffi::libusb_free_transfer(t) });
