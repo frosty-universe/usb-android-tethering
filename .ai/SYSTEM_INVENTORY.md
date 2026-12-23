@@ -8,7 +8,9 @@ Last updated 2026-12-23. Details live in the linked files; this is the index.
 | Dependencies | `Cargo.toml`, `Cargo.lock` | anyhow, clap, ctrlc, libc, log, rusb (vendored libusb), serde_json |
 | Installer | `install.sh` | Builds the tagged source; no prebuilt binary |
 | Homebrew tap | separate repository | Written by `scripts/brew/update-tap.sh` |
-| CI | `.github/workflows/ci.yml` | macOS arm64, macOS Intel, Rust 1.88 |
+| CI | `.github/workflows/ci.yml` | macOS arm64 and Intel, Rust 1.88, root tests, `scripts/ci/integration.sh`, Linux lint and fuzz |
+| Dependency policy | `deny.toml`, `.github/workflows/deny.yml` | Weekly and on lock-file changes |
+| Fuzzer | `fuzz/` | Own crate, stable Rust |
 | Code scanning | `.github/workflows/codeql.yml` | |
 | Release | `.github/workflows/release.yml` | Runs on a version tag |
 | Website | `docs/index.html` | Static, GitHub Pages |

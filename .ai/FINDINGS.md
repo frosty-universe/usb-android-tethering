@@ -26,4 +26,18 @@ All were found by reading the code; "fixed" means fixed and covered by the check
 | P2 | Installer, benchmark, release and tap script defects | `a128f65` `805dafc` |
 | P3 | Website contrast, focus, narrow-screen and copy-button defects | `78bf99e` |
 
+## Second round (after 0.3.0)
+
+| Pri | Finding | Commit subject |
+|---|---|---|
+| P2 | A stop or replug while a session ended waited out the retry delay (2 to 60 s) | "Do not sleep through a stop or a replug" |
+| P2 | A live tether whose program file was deleted read as not running. Found on real macOS | "Recognise a running tether whose program file was deleted" |
+| P2 | A deleted log file was never recreated; direction controls could disguise a log line | "Escape direction controls in log lines" |
+| P2 | `install` could start a second job beside a foreground run | "Tell the user what to do next in CLI output" |
+| P2 | A status file removed while waiting was not written again | "Do not sleep through a stop or a replug" |
+| P2 | The installer found missing tools only after the download, and depended on the rate-limited API | "Make the installer check first" |
+| P3 | USB buffers were moved in a way Rust's aliasing model does not allow | "Keep transfer buffers valid across moves" |
+
+`scutil` committing after a failed `get` was examined and is harmless: both commands read the same snapshot.
+
 Open items are in `TASK_BACKLOG.md`.

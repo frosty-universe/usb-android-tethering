@@ -8,4 +8,8 @@
 | 2026-12-23 | Instance lock with `flock` | Released by the kernel however the process dies |
 | 2026-12-23 | Keep `scutil` subprocesses, now with time limits | Runs a few times per session; a CoreFoundation FFI adds unsafe code for no measured gain |
 | 2026-12-23 | Did not add a speculative read before `poll` on BPF | No measurement shows a benefit |
+| 2026-12-23 | Repeat the DHCP check every second, not every 4 s | A cable to one phone: the extra packets cost nothing |
+| 2026-12-23 | After a failed open, USB changes during the attempt do not skip the retry delay | Opening can itself re-enumerate the phone, which would loop without a pause |
+| 2026-12-23 | `diagnose` prints by allow-list | It is posted publicly; an unknown value must not be shown |
+| 2026-12-23 | Root tests run in GitHub's macOS runners | The only real macOS available; the script refuses to run outside CI |
 | 2026-12-23 | No new dependencies | None were needed |
