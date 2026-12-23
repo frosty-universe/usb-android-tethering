@@ -229,7 +229,26 @@ fn is_tether_process(pid: libc::pid_t) -> bool {
         let exe = String::from_utf8_lossy(&buf[..n as usize]);
         return exe.rsplit('/').next() == Some(env!("CARGO_PKG_NAME"));
     }
-    false
+    // macOS has no path for a program whose file was deleted while it runs, but keeps its name.
+    let mut info: libc::proc_bsdshortinfo = unsafe { std::mem::zeroed() };
+    let size = size_of_val(&info) as i32;
+    // SAFETY: `info` is plain data of exactly the size passed.
+    let n = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDT_SHORTBSDINFO,
+            0,
+            (&raw mut info).cast(),
+            size,
+        )
+    };
+    n == size && is_our_short_name(&info.pbsi_comm.map(|c| c as u8))
+}
+
+/// Whether the kernel's process name, cut to 15 or 16 bytes, is this program's.
+fn is_our_short_name(comm: &[u8]) -> bool {
+    let name = comm.split(|&b| b == 0).next().unwrap_or_default();
+    name.len() >= 15 && env!("CARGO_PKG_NAME").as_bytes().starts_with(name)
 }
 
 #[cfg(test)]
@@ -242,6 +261,20 @@ mod tests {
         c.rx_bytes.store(rx, Ordering::Relaxed);
         c.rx_packets.store(2, Ordering::Relaxed);
         c
+    }
+
+    #[test]
+    fn a_cut_off_process_name_is_recognised() {
+        assert!(is_our_short_name(b"usb-android-tet\0"));
+        assert!(is_our_short_name(b"usb-android-teth"));
+        for other in [
+            &b"usb-android\0\0\0\0\0"[..],
+            b"usb-android-too\0",
+            b"\0",
+            b"",
+        ] {
+            assert!(!is_our_short_name(other));
+        }
     }
 
     #[test]

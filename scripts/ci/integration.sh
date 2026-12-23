@@ -270,9 +270,9 @@ section "SIGTERM"
 start_run term
 stop_run TERM
 
-# Open question: does proc_pidpath still name a process whose file was renamed over or removed?
-# If not, a live tether reads as "not running" after `install` or `brew upgrade`.
-section "OPEN QUESTION: binary replaced or deleted under a running tether"
+# macOS has no path for a process whose file was removed (`brew uninstall`, `cargo clean`), which
+# once made a live tether read as "not running".
+section "binary replaced or deleted under a running tether"
 R=$WORK/replaced/$NAME
 if mkdir "$WORK/replaced" && cp "$T" "$R" && start_run replaced "$R"; then
     check "[binary replaced by mv] copy over the running file" cp "$T" "$R.new"

@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - A stop, or a phone plugged back in, while a session was ending is acted on at once. It could wait out the retry delay of 2 to 60 s.
 - `status` works again after its file was removed while waiting for a phone.
+- A tether whose program file was deleted while it ran is still recognised. `status` said it was not running. Found by the new tests on a real Mac.
 - A log file that was deleted or moved is created again, instead of the log growing unseen.
 - `install` refuses while a foreground run is active even if the service is already installed, and gives the old service up to 30 s to stop.
 - `devices --json` prints JSON when USB cannot be read.
@@ -32,6 +33,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - A phone that becomes ready late is noticed up to 3 s sooner: the DHCP check is repeated every second instead of every 4 s.
+- NCM packets are packed without divisions: about 5 ns instead of 14 ns for a small frame (measured on Linux, x86-64).
 - `bench.sh` downloads three times and reports medians.
 - README and FAQ are shorter and start with installing and troubleshooting.
 
