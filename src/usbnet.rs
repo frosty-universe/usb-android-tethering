@@ -360,7 +360,7 @@ fn has_interface(devices: &[(Key, bool)], key: Key) -> Option<bool> {
 }
 
 /// The command's output, or `None` if it fails or outlives `timeout`.
-fn run_bounded(cmd: &mut Command, timeout: Duration) -> Option<Vec<u8>> {
+pub(crate) fn run_bounded(cmd: &mut Command, timeout: Duration) -> Option<Vec<u8>> {
     let deadline = Instant::now() + timeout;
     let mut child = cmd
         .stdin(Stdio::null())

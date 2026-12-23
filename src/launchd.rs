@@ -81,11 +81,10 @@ pub fn is_installed() -> bool {
 
 /// PID of the running daemon, if launchd has it running.
 pub fn daemon_pid() -> Option<u32> {
-    let out = Command::new("/bin/launchctl")
-        .args(["print", &format!("system/{LABEL}")])
-        .output()
-        .ok()?;
-    String::from_utf8_lossy(&out.stdout)
+    let mut cmd = Command::new("/bin/launchctl");
+    cmd.args(["print", &format!("system/{LABEL}")]);
+    let out = crate::usbnet::run_bounded(&mut cmd, Duration::from_secs(5))?;
+    String::from_utf8_lossy(&out)
         .lines()
         .find_map(|l| l.trim().strip_prefix("pid = "))
         .and_then(|p| p.trim().parse().ok())

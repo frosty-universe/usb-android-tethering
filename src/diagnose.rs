@@ -8,13 +8,11 @@ use crate::{launchd, netservice, rndis, state};
 use rusb::UsbContext;
 use std::fmt::Write as _;
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::process::{Command, Stdio};
-use std::sync::mpsc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::process::Command;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const APPLE_VID: u16 = 0x05ac;
 const LIMIT: Duration = Duration::from_secs(5);
-const OUTPUT_CAP: u64 = 4 << 20;
 const LOG_TAIL: u64 = 64 * 1024;
 const LOG_LINES: usize = 50;
 const IOREG_LINES: usize = 400;
@@ -36,35 +34,8 @@ pub fn run() -> bool {
 
 /// The command's standard output, or `None` if it fails or outlives [`LIMIT`].
 fn output(program: &str, args: &[&str]) -> Option<String> {
-    let deadline = Instant::now() + LIMIT;
-    let mut child = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let stdout = child.stdout.take()?;
-    let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        let mut out = Vec::new();
-        let read = stdout.take(OUTPUT_CAP).read_to_end(&mut out);
-        let _ = tx.send(read.ok().map(|_| out));
-    });
-    if let Some(out) = rx.recv_timeout(LIMIT).ok().flatten() {
-        while Instant::now() < deadline {
-            match child.try_wait() {
-                Ok(Some(s)) if s.success() => {
-                    return Some(String::from_utf8_lossy(&out).into_owned());
-                }
-                Ok(None) => std::thread::sleep(Duration::from_millis(5)),
-                _ => break,
-            }
-        }
-    }
-    let _ = child.kill();
-    std::thread::spawn(move || child.wait()); // reap without risking a block here
-    None
+    usbnet::run_bounded(Command::new(program).args(args), LIMIT)
+        .map(|out| String::from_utf8_lossy(&out).into_owned())
 }
 
 /// `text` if it is a short plain identifier (version, class or interface name), else "?".
@@ -98,21 +69,12 @@ fn yes_no(b: bool) -> &'static str {
     if b { "yes" } else { "no" }
 }
 
-fn launchd_pid(print: &str) -> Option<u32> {
-    print
-        .lines()
-        .find_map(|l| l.trim().strip_prefix("pid = "))
-        .and_then(|p| p.trim().parse().ok())
-}
-
 fn service(r: &mut String) {
-    let target = format!("system/{}", launchd::LABEL);
-    let pid = output("/bin/launchctl", &["print", &target]).and_then(|o| launchd_pid(&o));
     let _ = writeln!(
         r,
         "\n== Service\ninstalled: {}, running: {}",
         yes_no(launchd::is_installed()),
-        yes_no(pid.is_some()),
+        yes_no(launchd::daemon_pid().is_some()),
     );
     let Some(v) = state::read() else {
         r.push_str("tether: not running\n");
@@ -315,9 +277,12 @@ fn allowed<'a>(key: &str, value: &'a str) -> Option<&'a str> {
     ok.then_some(text)
 }
 
-/// Node names are often the product's own name, which the owner may have chosen.
-fn node_name(name: &str) -> &str {
-    if is_ethernet_name(name) || name.starts_with("IO") || name.starts_with("AppleUSB") {
+/// A device's node has the product's own name, which the owner may have chosen; nodes below it
+/// can repeat it.
+fn node_name(name: &str, is_device: bool) -> &str {
+    if is_device {
+        "(name omitted)"
+    } else if is_ethernet_name(name) || name.starts_with("IO") || name.starts_with("AppleUSB") {
         ident(name)
     } else {
         "(name omitted)"
@@ -330,7 +295,7 @@ fn reduce_ioreg(text: &str, phones: Option<&[(u16, u16)]>) -> String {
     let id = |n: &Node, key| property(n, key).and_then(|v| v.parse::<u16>().ok());
     let mut out = String::new();
     let mut lines = 0;
-    for node in &nodes {
+    for (i, node) in nodes.iter().enumerate() {
         let Some(device) = node.device.map(|i| &nodes[i]) else {
             continue;
         };
@@ -348,7 +313,7 @@ fn reduce_ioreg(text: &str, phones: Option<&[(u16, u16)]>) -> String {
         let _ = writeln!(
             out,
             "{pad}+-o {} <class {}>",
-            node_name(node.name),
+            node_name(node.name, node.device == Some(i)),
             ident(node.class)
         );
         lines += 1;
@@ -548,6 +513,9 @@ fn safe_word(w: &str) -> bool {
 fn scrub(line: &str) -> String {
     let mark = |c: char| "()[]{},.;:!?\"'✔—…→↓↑-+=*/`%<>&|".contains(c);
     let marks = |s: &str| s.chars().filter(|&c| mark(c)).collect::<String>();
+    // Quotes hold names the phone or its owner chose, and "May" would pass as a known word.
+    let quoted = |(i, part)| if i % 2 == 1 { " _ " } else { part };
+    let line: String = line.split('"').enumerate().map(quoted).collect();
     let mut out: Vec<String> = Vec::new();
     for token in line.split_whitespace().take(60) {
         let core = token.trim_matches(mark);
@@ -656,6 +624,12 @@ mod tests {
                 "{secret} -> {got}"
             );
         }
+        assert_eq!(scrub("found \"May will\" RNDIS"), "found _ RNDIS");
+        assert_eq!(
+            scrub("found \"May"),
+            "found _",
+            "an unclosed quote hides the rest"
+        );
         let adb = scrub(r#"list the phone "HT7A1B2C3" (error: device 'HT7A1B2C3' not found)"#);
         assert!(!adb.contains("HT7A"), "{adb}");
         let dump = scrub(r"scutil: Permission denied: UserDefinedName : Jane's\n  10.0.0.2");
@@ -718,6 +692,8 @@ mod tests {
         let all = reduce_ioreg(IOREG, None);
         assert!(all.contains("idVendor = 3034") && !all.contains("1452"));
         assert!(!all.contains("Backup"), "{all}");
+        let odd = reduce_ioreg(&IOREG.replace("Jane's Pixel", "IOana"), None);
+        assert!(!odd.contains("IOana"), "{odd}");
         assert_eq!(reduce_ioreg("garbage\n\"x\" = 1\n+-o", None), "");
     }
 
@@ -754,13 +730,6 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         assert_eq!(got.len(), LOG_LINES);
         assert_eq!(got[LOG_LINES - 1], "line 8999 phone");
-    }
-
-    #[test]
-    fn a_launchd_pid_is_read() {
-        let print = "x = {\n\tstate = running\n\tpid = 42\n}";
-        assert_eq!(launchd_pid(print), Some(42));
-        assert_eq!(launchd_pid("state = not running"), None);
     }
 
     #[test]
