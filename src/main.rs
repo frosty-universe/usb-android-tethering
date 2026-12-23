@@ -23,6 +23,7 @@ mod usbnet;
 use clap::{Args, Parser, Subcommand};
 use log::{error, info, warn};
 use serde_json::json;
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::Ordering;
@@ -83,12 +84,53 @@ impl RunArgs {
     }
 }
 
-/// `run --once --no-adb`, for the sudo hint after a root check fails.
-fn command_line(sub: &str, a: &RunArgs) -> String {
-    std::iter::once(sub.to_string())
-        .chain(a.to_args())
+/// `println!` panics on a closed pipe, as in `status | head -1`.
+macro_rules! say {
+    ($($t:tt)*) => {{
+        let _ = writeln!(std::io::stdout(), $($t)*);
+    }};
+}
+
+/// Quotes a word so that a suggested command can be pasted into a shell.
+fn quote(word: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_./=:,+@%".contains(c);
+    if !word.is_empty() && word.chars().all(plain) {
+        word.into()
+    } else {
+        format!("'{}'", word.replace('\'', r"'\''"))
+    }
+}
+
+/// The command as typed, so that no flag is lost when repeating it with sudo.
+fn sudo_hint(argv: &[String]) -> String {
+    std::iter::once("sudo".to_string())
+        .chain(argv.iter().map(|a| quote(a)))
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// The command to suggest once installed. A path may be a temporary build (`install.sh`), so
+/// only a bare name, found on `PATH`, is repeated.
+fn installed_program(argv0: &str) -> &str {
+    if argv0.is_empty() || argv0.contains('/') {
+        launchd::BIN
+    } else {
+        argv0
+    }
+}
+
+fn argv() -> Vec<String> {
+    std::env::args_os()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect()
+}
+
+/// This program the way it was started, for suggesting another command.
+fn program() -> String {
+    match argv().first() {
+        Some(a) if !a.is_empty() => quote(a),
+        _ => env!("CARGO_PKG_NAME").into(),
+    }
 }
 
 #[derive(Subcommand)]
@@ -127,7 +169,10 @@ fn require_root(what: &str) -> bool {
     if unsafe { libc::geteuid() } == 0 {
         return true;
     }
-    error!("`{what}` needs administrator rights — run: sudo usb-android-tethering {what}");
+    error!(
+        "`{what}` needs administrator rights — run: {}",
+        sudo_hint(&argv())
+    );
     false
 }
 
@@ -148,19 +193,16 @@ fn install_signal_handler() {
 }
 
 fn cmd_run(a: &RunArgs) -> bool {
-    if !require_root(&command_line("run", a)) {
+    if !require_root("run") {
         return false;
     }
     if let Some(v) = state::read().filter(|v| v["pid"] != std::process::id()) {
-        error!(
-            "already running (pid {}){}",
-            v["pid"],
-            if launchd::is_installed() {
-                " as the background service; see `usb-android-tethering status`"
-            } else {
-                ""
-            }
-        );
+        let service = if launchd::is_installed() {
+            format!(" as the background service; see `{} status`", program())
+        } else {
+            String::new()
+        };
+        error!("already running (pid {}){service}", v["pid"]);
         return false;
     }
     install_signal_handler();
@@ -191,7 +233,10 @@ fn cmd_probe() -> bool {
         ..Default::default()
     });
     if ok {
-        info!("probe OK — the phone link works. Start it with: sudo usb-android-tethering");
+        info!(
+            "probe OK — the phone link works. Start it with: sudo {}",
+            program()
+        );
     }
     ok
 }
@@ -225,7 +270,7 @@ fn cmd_status(as_json: bool) -> bool {
     let usb_error = usb.as_ref().err().map(|e| format!("{e:#}"));
     let installed = launchd::is_installed();
     if as_json {
-        println!(
+        say!(
             "{}",
             json!({
                 "service_installed": installed,
@@ -238,32 +283,32 @@ fn cmd_status(as_json: bool) -> bool {
         );
         return usb_error.is_none();
     }
-    println!(
+    say!(
         "Background service: {}",
         match (installed, launchd::daemon_pid()) {
             (true, Some(p)) => format!("installed, running (pid {p})"),
             (true, None) => "installed, not running".into(),
-            (false, _) => "not installed (enable with: sudo usb-android-tethering install)".into(),
+            (false, _) => format!("not installed (enable with: sudo {} install)", program()),
         }
     );
     match &st {
-        None => println!("Tether:             not running"),
+        None => say!("Tether:             not running"),
         Some(v) => {
             let phase = v["phase"].as_str().unwrap_or("?");
-            println!(
+            say!(
                 "Tether:             {phase} for {} (pid {})",
                 ago(v["since"].as_u64().unwrap_or(0)),
                 v["pid"]
             );
             if let Some(i) = v["interface"].as_str() {
                 let is_primary = primary.as_deref() == Some(i);
-                println!(
+                say!(
                     "Interface:          {i}{}",
                     if is_primary { " (primary network)" } else { "" }
                 );
             }
             if let Some(l) = v["network"].as_object() {
-                println!(
+                say!(
                     "Address:            {} via {}  DNS {}",
                     l["ip"].as_str().unwrap_or("?"),
                     l["gateway"].as_str().unwrap_or("?"),
@@ -278,7 +323,7 @@ fn cmd_status(as_json: bool) -> bool {
                 );
             }
             if let Some(t) = v["traffic"].as_object() {
-                println!(
+                say!(
                     "Traffic:            ↓ {}  ↑ {}",
                     mb(&t["rx_bytes"]),
                     mb(&t["tx_bytes"])
@@ -286,23 +331,21 @@ fn cmd_status(as_json: bool) -> bool {
             }
         }
     }
-    println!(
+    say!(
         "Primary network:    {}",
         primary.unwrap_or_else(|| "none".into())
     );
     if let Some(e) = usb_error {
-        println!("Phone:              USB enumeration failed: {e}");
+        say!("Phone:              USB enumeration failed: {e}");
         return false;
     }
     if devices.is_empty() {
-        println!("Phone:              no phone with USB tethering on");
+        say!("Phone:              no phone with USB tethering on");
         for h in usbnet::hints() {
-            println!("                    {}", h.describe());
+            say!("                    {}", h.describe());
         }
     } else {
-        devices
-            .iter()
-            .for_each(|d| println!("Phone:              {d}"));
+        devices.iter().for_each(|d| say!("Phone:              {d}"));
     }
     true
 }
@@ -322,29 +365,30 @@ fn cmd_devices(as_json: bool) -> bool {
             .map(|f| json!({"vid": format!("{:04x}", f.vid), "pid": format!("{:04x}", f.pid), "state": "ready", "description": f.describe()}))
             .collect();
         list.extend(hints.iter().map(usbnet::Hint::to_json));
-        println!("{}", serde_json::Value::Array(list));
+        say!("{}", serde_json::Value::Array(list));
         return true;
     }
     if found.is_empty() && hints.is_empty() {
-        println!("No Android phone found. Connect it with a data cable (not charge-only).");
+        say!("No Android phone found. Connect it with a data cable (not charge-only).");
     }
     for f in &found {
-        println!("✔ ready: {}", f.describe());
+        say!("✔ ready: {}", f.describe());
     }
     for h in &hints {
-        println!("• {}", h.describe());
+        say!("• {}", h.describe());
     }
     true
 }
 
 fn cmd_install(a: &RunArgs, verbose: u8, log_file: Option<&std::path::Path>) -> bool {
-    if !require_root(&command_line("install", a)) {
+    if !require_root("install") {
         return false;
     }
     if a.once {
         error!(
             "`--once` does not work with the background service, which always waits for the phone; \
-             use `sudo usb-android-tethering run --once` instead"
+             use `sudo {} run --once` instead",
+            program()
         );
         return false;
     }
@@ -368,9 +412,11 @@ fn cmd_install(a: &RunArgs, verbose: u8, log_file: Option<&std::path::Path>) -> 
                 "\"{}\" was added to System Settings → Network",
                 netservice::SERVICE_NAME
             );
+            let argv0 = argv().into_iter().next().unwrap_or_default();
             info!(
-                "logs: {}   status: usb-android-tethering status",
-                launchd::LOG
+                "logs: {}   status: {} status",
+                launchd::LOG,
+                quote(installed_program(&argv0))
             );
             true
         }
@@ -425,7 +471,7 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let verbosity = verbosity(cli.quiet, cli.verbose);
     if let Err(e) = logging::init(verbosity, cli.log_file.as_deref()) {
-        eprintln!("error: {e:#}");
+        let _ = writeln!(std::io::stderr(), "error: {e:#}");
         return ExitCode::from(2);
     }
     let ok = match cli.cmd.unwrap_or(Cmd::Run(RunArgs::default())) {
@@ -456,5 +502,47 @@ fn main() -> ExitCode {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_sudo_hint_keeps_every_flag() {
+        let argv = [
+            "usb-android-tethering",
+            "-vv",
+            "--log-file",
+            "/tmp/my log",
+            "uninstall",
+            "--purge",
+        ]
+        .map(String::from);
+        assert_eq!(
+            sudo_hint(&argv),
+            "sudo usb-android-tethering -vv --log-file '/tmp/my log' uninstall --purge"
+        );
+    }
+
+    #[test]
+    fn words_are_quoted_for_the_shell() {
+        assert_eq!(quote("./target/release/x"), "./target/release/x");
+        assert_eq!(quote("it's"), r"'it'\''s'");
+        assert_eq!(quote(""), "''");
+    }
+
+    #[test]
+    fn after_install_a_path_is_replaced_by_the_installed_binary() {
+        assert_eq!(
+            installed_program("usb-android-tethering"),
+            "usb-android-tethering"
+        );
+        assert_eq!(
+            installed_program("/tmp/x/target/release/usb-android-tethering"),
+            launchd::BIN
+        );
+        assert_eq!(installed_program(""), launchd::BIN);
     }
 }

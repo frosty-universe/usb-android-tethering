@@ -5,6 +5,8 @@ use log::{Level, LevelFilter, Log, Metadata, Record};
 use std::borrow::Cow;
 use std::fs::{File, OpenOptions};
 use std::io::{IsTerminal, Write};
+use std::os::fd::{AsFd, AsRawFd};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -43,7 +45,8 @@ fn sanitize(msg: &str) -> Cow<'_, str> {
 
 fn warn_once(flag: &AtomicBool, msg: std::fmt::Arguments<'_>) {
     if !flag.swap(true, Ordering::Relaxed) {
-        eprintln!("warning: {msg}");
+        // Not `eprintln!`, which panics on a closed stderr, here with the log lock held.
+        let _ = writeln!(std::io::stderr(), "warning: {msg}");
     }
 }
 
@@ -74,8 +77,39 @@ fn timestamp() -> String {
     )
 }
 
+/// Root must not append to whatever a symlink planted by another user points at.
+fn may_follow(euid: u32, link_owner: u32) -> bool {
+    euid != 0 || link_owner == 0
+}
+
 fn open_append(path: &Path) -> std::io::Result<File> {
-    OpenOptions::new().create(true).append(true).open(path)
+    let euid = unsafe { libc::geteuid() };
+    let refuse_link =
+        std::fs::symlink_metadata(path).map_or(euid == 0, |m| !may_follow(euid, m.uid()));
+    OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o644)
+        .custom_flags(if refuse_link { libc::O_NOFOLLOW } else { 0 })
+        .open(path)
+}
+
+/// Under launchd stderr is the log file too: move it along, or panic messages end up in the
+/// rotated copy and are later deleted with it.
+fn follow_rotation(old: &File, new: &File, stream: &impl AsFd) {
+    let fd = stream.as_fd();
+    let Ok(current) = fd
+        .try_clone_to_owned()
+        .and_then(|f| File::from(f).metadata())
+    else {
+        return;
+    };
+    if old
+        .metadata()
+        .is_ok_and(|m| (m.dev(), m.ino()) == (current.dev(), current.ino()))
+    {
+        unsafe { libc::dup2(new.as_raw_fd(), fd.as_raw_fd()) };
+    }
 }
 
 impl Log for Logger {
@@ -129,7 +163,8 @@ impl Log for Logger {
                     ),
                 );
             }
-            if g.2 > ROTATE_AT {
+            // A device or pipe (`--log-file /dev/null`) must never be renamed.
+            if g.2 > ROTATE_AT && g.0.metadata().is_ok_and(|m| m.is_file()) {
                 let path = g.1.clone();
                 let result =
                     std::fs::rename(&path, rotated(&path)).and_then(|()| open_append(&path));
@@ -137,6 +172,7 @@ impl Log for Logger {
                 g.2 = 0;
                 match result {
                     Ok(new) => {
+                        follow_rotation(&g.0, &new, &std::io::stderr());
                         g.0 = new;
                         self.rotate_error_reported.store(false, Ordering::Relaxed);
                     }
@@ -400,6 +436,67 @@ mod tests {
         );
         assert!(body.ends_with("ERROR boom\n"), "{body:?}");
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn only_a_root_owned_link_is_followed_by_root() {
+        assert!(may_follow(501, 502));
+        assert!(may_follow(0, 0));
+        assert!(!may_follow(0, 501));
+    }
+
+    #[test]
+    fn a_new_log_file_is_not_writable_by_others() {
+        let path = std::env::temp_dir().join(format!("uat-mode-{}.log", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let old = unsafe { libc::umask(0) };
+        let f = open_append(&path);
+        unsafe { libc::umask(old) };
+        let mode = f.unwrap().metadata().unwrap().mode();
+        assert_eq!(mode & 0o022, 0, "{mode:o}");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_pipe_is_never_rotated() {
+        let path = std::env::temp_dir().join(format!("uat-fifo-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        // Read and write, so that opening does not wait for a peer.
+        let f = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        let l = logger(
+            LevelFilter::Trace,
+            Some(Mutex::new((f, path.clone(), ROTATE_AT + 1))),
+        );
+        l.log(&record!(Level::Info, "x"));
+        assert!(!rotated(&path).exists());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_stream_on_the_log_moves_with_the_rotation() {
+        let path = std::env::temp_dir().join(format!("uat-follow-{}.log", std::process::id()));
+        let other = path.with_extension("other");
+        let _ = std::fs::remove_file(&path);
+        let old = open_append(&path).unwrap();
+        let mut stream = open_append(&path).unwrap();
+        let mut unrelated = open_append(&other).unwrap();
+        std::fs::rename(&path, rotated(&path)).unwrap();
+        let new = open_append(&path).unwrap();
+        follow_rotation(&old, &new, &stream);
+        follow_rotation(&old, &new, &unrelated);
+        stream.write_all(b"panic").unwrap();
+        unrelated.write_all(b"kept").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "panic");
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "kept");
+        for p in [path.clone(), rotated(&path), other] {
+            let _ = std::fs::remove_file(p);
+        }
     }
 
     #[test]
