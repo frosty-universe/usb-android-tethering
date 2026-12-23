@@ -86,7 +86,7 @@ impl Found {
                 let d = self.device.device_descriptor().ok()?;
                 h.read_product_string_ascii(&d).ok()
             })
-            .unwrap_or_else(|| "unknown".into());
+            .map_or_else(|| "unknown".into(), |n| printable(&n));
         format!(
             "{:04x}:{:04x} \"{}\" {} (bus {} addr {}, ctrl if {}, data if {})",
             self.vid,
@@ -99,6 +99,13 @@ impl Found {
             self.data_if
         )
     }
+}
+
+/// A name the device chose, safe to print: control characters could drive the terminal.
+fn printable(name: &str) -> String {
+    name.chars()
+        .map(|c| if c.is_control() { '?' } else { c })
+        .collect()
 }
 
 /// CDC class-specific descriptors (CS_INTERFACE, type 0x24) attached to a control interface.
@@ -1327,5 +1334,11 @@ mod tests {
         assert_eq!(f.pack_with(1, |_| &big, &mut small), (0, 1));
         let mut short = vec![0u8; 13];
         assert_eq!(f.pack_with(1, |_| &big, &mut short), (0, 1));
+    }
+
+    #[test]
+    fn device_names_cannot_drive_the_terminal() {
+        assert_eq!(printable("Pixel 9"), "Pixel 9");
+        assert_eq!(printable("a\x1b]0;x\x07\r\nb"), "a?]0;x???b");
     }
 }

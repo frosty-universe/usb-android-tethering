@@ -20,7 +20,7 @@ use log::{debug, error, info, trace, warn};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -33,6 +33,8 @@ const RX_QUEUE: usize = 8;
 const TX_QUEUE: usize = 8;
 /// Stack space for re-addressing one frame; comfortably above a 1500-byte MTU frame.
 const FIXUP_BUF: usize = 2048;
+/// DHCP replies waiting for the readiness check.
+const DHCP_QUEUE: usize = 32;
 /// `probe` gives up waiting for macOS's verdict on an NCM/ECM phone after this long.
 const PROBE_WAIT: Duration = Duration::from_secs(30);
 /// Sent commands after which a remembered USB function is no longer trusted.
@@ -65,7 +67,7 @@ pub struct Link {
     pub dev: usbnet::Device,
     pub mac: [u8; 6],
     nic: OnceLock<Arc<feth::Feth>>,
-    dhcp_tx: Sender<Vec<u8>>,
+    dhcp_tx: SyncSender<Vec<u8>>,
     alive: AtomicBool,
     pub counters: Counters,
 }
@@ -132,7 +134,8 @@ impl Link {
         let Some(nic) = self.nic.get() else {
             // Before the NIC exists, only the readiness-check DHCP client listens.
             if let Some(d) = net::trim_ipv4(eth.payload).and_then(|p| net::udp_payload_to(p, 68)) {
-                let _ = self.dhcp_tx.send(d.to_vec());
+                // Bounded, and dropped when full: a flooding phone must not grow our memory.
+                let _ = self.dhcp_tx.try_send(d.to_vec());
             }
             return false;
         };
@@ -282,7 +285,7 @@ fn session(found: &usbnet::Found, opts: &Options, policy: &mut AdbPolicy) -> Res
         dev.framing.describe(),
         net::fmt_mac(&mac)
     );
-    let (dhcp_tx, dhcp_rx) = mpsc::channel();
+    let (dhcp_tx, dhcp_rx) = mpsc::sync_channel(DHCP_QUEUE);
     let link = Arc::new(Link {
         dev,
         mac,

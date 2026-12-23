@@ -176,6 +176,9 @@ pub fn parse_ntb(buf: &[u8], mut on_frame: impl FnMut(&[u8])) {
         n => n.min(buf.len()),
     };
     let mut ndp = le16(buf, 10);
+    // Datagrams never overlap, so together they fit in the block. Without this, entries that all
+    // point at the same bytes would turn one transfer into thousands of frames.
+    let mut budget = block;
     // Follow the NDP chain; the bound stops a malicious loop of NDPs pointing at each other.
     for _ in 0..8 {
         if ndp < NTH16_LEN || ndp + 8 > block {
@@ -194,6 +197,10 @@ pub fn parse_ntb(buf: &[u8], mut on_frame: impl FnMut(&[u8])) {
                 break;
             }
             if len > crc && idx + len <= block {
+                if len > budget {
+                    return;
+                }
+                budget -= len;
                 on_frame(&buf[idx..idx + len - crc]);
             }
             e += 4;
@@ -530,5 +537,22 @@ mod tests {
             parse_ntb(&b, |f| assert!(f.len() <= b.len()));
             let _ = Params::from_ntb_parameters(&b, 512);
         }
+    }
+
+    #[test]
+    fn overlapping_datagrams_cannot_multiply_a_transfer() {
+        let mut b = vec![0u8; 16384];
+        b[0..4].copy_from_slice(&NTH16_SIG.to_le_bytes());
+        put16(&mut b, 8, 16384);
+        put16(&mut b, 10, 2048);
+        b[2048..2052].copy_from_slice(&NDP16_SIG.to_le_bytes());
+        put16(&mut b, 2052, 16384 - 2048);
+        for e in (2056..16384).step_by(4) {
+            put16(&mut b, e, 12);
+            put16(&mut b, e + 2, 1514);
+        }
+        let mut total = 0;
+        parse_ntb(&b, |f| total += f.len());
+        assert!(total > 0 && total <= b.len(), "{total}");
     }
 }

@@ -11,7 +11,7 @@ use log::{Level, debug, log};
 use std::ffi::CStr;
 use std::io::Read;
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -61,17 +61,29 @@ fn console_user() -> Option<RunAs> {
     }
 }
 
-/// True if `bin` is safe to execute on behalf of `user`: a regular file owned by root or the
-/// user, and not writable by group or others.
-fn trusted(bin: &Path, user: Option<&RunAs>) -> bool {
-    let Ok(real) = bin.canonicalize() else {
-        return false;
+/// Where `bin` really is, if that is safe to execute on behalf of `user`: a regular file owned by
+/// root or the user and not writable by group or others, in directories where nobody else can
+/// replace it. Run the returned path, not `bin`: a link could be changed after the check.
+fn trusted(bin: &Path, user: Option<&RunAs>) -> Option<PathBuf> {
+    let real = bin.canonicalize().ok()?;
+    let ours = |m: &std::fs::Metadata| m.uid() == 0 || user.is_some_and(|u| u.uid == m.uid());
+    let meta = std::fs::metadata(&real).ok()?;
+    let file_ok = meta.is_file() && ours(&meta) && meta.mode() & 0o022 == 0;
+    let dirs_ok = || {
+        real.ancestors().skip(1).all(|d| {
+            std::fs::metadata(d).is_ok_and(|m| ours(&m) && only_ours_can_replace(m.mode(), m.gid()))
+        })
     };
-    let Ok(meta) = std::fs::metadata(&real) else {
-        return false;
-    };
-    let owner_ok = meta.uid() == 0 || user.is_some_and(|u| u.uid == meta.uid());
-    meta.is_file() && owner_ok && meta.permissions().mode() & 0o022 == 0
+    (file_ok && dirs_ok()).then_some(real)
+}
+
+/// Whether a directory's mode keeps other users from replacing its files. Homebrew's directories
+/// are writable by `admin`, whose members can become root anyway.
+fn only_ours_can_replace(mode: u32, gid: u32) -> bool {
+    const STICKY: u32 = 0o1000;
+    const WHEEL: u32 = 0;
+    const ADMIN: u32 = 80;
+    mode & STICKY != 0 || (mode & 0o002 == 0 && (mode & 0o020 == 0 || matches!(gid, WHEEL | ADMIN)))
 }
 
 /// Finds adb in PATH, Homebrew, or the console user's Android SDK.
@@ -86,7 +98,8 @@ fn find(user: Option<&RunAs>) -> Option<PathBuf> {
     }
     candidates
         .into_iter()
-        .find(|p| usable(p) && trusted(p, user))
+        .filter(|p| usable(p))
+        .find_map(|p| trusted(&p, user))
 }
 
 /// A relative path would be checked against the cwd but looked up in the child's PATH.
@@ -385,6 +398,7 @@ fn attempt(serial: &str, function: &str) -> (Outcome, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn rejects_writable_or_foreign_binaries() {
@@ -400,12 +414,15 @@ mod tests {
 
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(
-            trusted(&bin, Some(&me)),
+            trusted(&bin, Some(&me)).is_some(),
             "owned by the user, not writable by others"
         );
 
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o777)).unwrap();
-        assert!(!trusted(&bin, Some(&me)), "world-writable must be rejected");
+        assert!(
+            trusted(&bin, Some(&me)).is_none(),
+            "world-writable must be rejected"
+        );
 
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
         let stranger = RunAs {
@@ -415,11 +432,11 @@ mod tests {
         };
         if me.uid != 0 {
             assert!(
-                !trusted(&bin, Some(&stranger)),
+                trusted(&bin, Some(&stranger)).is_none(),
                 "owned by someone else must be rejected"
             );
         }
-        assert!(!trusted(&dir.join("missing"), Some(&me)));
+        assert!(trusted(&dir.join("missing"), Some(&me)).is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -432,7 +449,7 @@ mod tests {
             gid: 0,
             home: dir.clone(),
         };
-        assert!(!trusted(&dir, Some(&me)));
+        assert!(trusted(&dir, Some(&me)).is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -540,5 +557,39 @@ mod tests {
     fn a_relative_candidate_is_not_used() {
         assert!(!usable(Path::new("Cargo.toml")));
         assert!(usable(&std::env::current_dir().unwrap().join("Cargo.toml")));
+    }
+
+    #[test]
+    fn runs_the_checked_file_and_only_from_a_safe_directory() {
+        let dir = std::env::temp_dir().join(format!("uat-adb-link-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let mode = |p: &Path, m| {
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap();
+        };
+        mode(&dir, 0o755);
+        let (bin, link) = (dir.join("adb"), dir.join("link"));
+        std::fs::write(&bin, b"#!/bin/sh\n").unwrap();
+        mode(&bin, 0o755);
+        std::os::unix::fs::symlink(&bin, &link).unwrap();
+        let me = RunAs {
+            uid: unsafe { libc::getuid() },
+            gid: 0,
+            home: dir.clone(),
+        };
+        assert_eq!(trusted(&link, Some(&me)), Some(bin.clone()));
+        mode(&dir, 0o777);
+        assert_eq!(trusted(&bin, Some(&me)), None, "anyone could replace it");
+        mode(&dir, 0o755);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn directory_rules_allow_homebrew_but_not_shared_groups() {
+        assert!(only_ours_can_replace(0o755, 20));
+        assert!(only_ours_can_replace(0o775, 80), "Homebrew: group admin");
+        assert!(!only_ours_can_replace(0o775, 20), "staff is every user");
+        assert!(!only_ours_can_replace(0o757, 0));
+        assert!(only_ours_can_replace(0o1777, 0), "sticky, like /tmp");
     }
 }

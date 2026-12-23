@@ -84,8 +84,9 @@ fn may_follow(euid: u32, link_owner: u32) -> bool {
 
 fn open_append(path: &Path) -> std::io::Result<File> {
     let euid = unsafe { libc::geteuid() };
+    // Anything that is not a link now is opened as such, so one swapped in later is refused too.
     let refuse_link =
-        std::fs::symlink_metadata(path).map_or(euid == 0, |m| !may_follow(euid, m.uid()));
+        !std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink() && may_follow(euid, m.uid()));
     OpenOptions::new()
         .create(true)
         .append(true)

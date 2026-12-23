@@ -2,7 +2,7 @@
 //! the phone whenever USB tethering is switched on.
 
 use anyhow::{Context, Result, bail};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -147,10 +147,25 @@ fn temp_path(bin: &Path) -> PathBuf {
 
 /// Copies `exe` to `bin` via a temp name, so a daemon that launchd restarts mid-install never
 /// sees a half-written file.
+/// Copies only the contents, into a new file that is ours from the start. `std::fs::copy` clones
+/// on macOS, which as root also takes over the source's owner and access list: its owner could
+/// then write to the program that is about to run as root.
+fn copy_bytes(from: &Path, to: &Path) -> std::io::Result<()> {
+    remove_file_if_present(to)?;
+    let mut src = std::fs::File::open(from)?;
+    let mut dst = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o700)
+        .open(to)?;
+    std::io::copy(&mut src, &mut dst)?;
+    dst.sync_all()
+}
+
 fn copy_into_place(exe: &Path, bin: &Path) -> Result<()> {
     let tmp = temp_path(bin);
     let result = (|| {
-        std::fs::copy(exe, &tmp).with_context(|| format!("copy binary to {}", bin.display()))?;
+        copy_bytes(exe, &tmp).with_context(|| format!("copy binary to {}", bin.display()))?;
         // Set owner and mode before the rename, so the file is never briefly unsafe or unusable.
         set_root_owned(&tmp)?;
         std::fs::rename(&tmp, bin).with_context(|| format!("install {}", bin.display()))
@@ -268,10 +283,14 @@ impl Job for System {
 
 /// Removes a file; `false` if there was none.
 fn remove_if_present(path: &Path) -> Result<bool> {
+    remove_file_if_present(path).with_context(|| format!("remove {}", path.display()))
+}
+
+fn remove_file_if_present(path: &Path) -> std::io::Result<bool> {
     match std::fs::remove_file(path) {
         Ok(()) => Ok(true),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(e).with_context(|| format!("remove {}", path.display())),
+        Err(e) => Err(e),
     }
 }
 
@@ -556,5 +575,24 @@ mod tests {
         }
         let (_, e) = run_switch(&[1, 4], None);
         assert!(e.contains("cleaning up also failed"), "{e}");
+    }
+
+    #[test]
+    fn the_copied_program_is_a_new_private_file() {
+        let dir = std::env::temp_dir().join(format!("uat-copy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (from, to, other) = (dir.join("from"), dir.join("to"), dir.join("other"));
+        std::fs::write(&from, b"program").unwrap();
+        std::fs::set_permissions(&from, std::fs::Permissions::from_mode(0o777)).unwrap();
+        // A link left at the destination must be replaced, not written through.
+        std::fs::write(&other, b"untouched").unwrap();
+        std::os::unix::fs::symlink(&other, &to).unwrap();
+        copy_bytes(&from, &to).unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"program");
+        assert_eq!(std::fs::read(&other).unwrap(), b"untouched");
+        let meta = std::fs::symlink_metadata(&to).unwrap();
+        assert!(meta.is_file());
+        assert_eq!(meta.mode() & 0o077, 0, "nobody else can open it");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
