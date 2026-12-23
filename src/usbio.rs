@@ -547,13 +547,16 @@ mod tests {
         }
     }
 
+    /// The change counter is process-wide, so the tests that watch it cannot overlap.
+    static COUNTER: Mutex<()> = Mutex::new(());
+
     #[test]
     fn wait_for_change_returns_early_on_wake() {
+        let _alone = COUNTER.lock().unwrap_or_else(|e| e.into_inner());
         let mut seen = change_count();
         let before = Instant::now();
         let woken = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(50));
-            wake();
             wake();
         });
         wait_for_change(&mut seen, Duration::from_secs(10));
@@ -567,6 +570,7 @@ mod tests {
 
     #[test]
     fn wait_for_change_times_out_without_a_change() {
+        let _alone = COUNTER.lock().unwrap_or_else(|e| e.into_inner());
         let mut seen = change_count();
         let before = Instant::now();
         wait_for_change(&mut seen, Duration::from_millis(20));
