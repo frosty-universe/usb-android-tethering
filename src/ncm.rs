@@ -6,6 +6,7 @@
 //! driver. Datagrams travel in NCM Transfer Blocks (NTB16): a header (NTH16), the datagrams,
 //! and a datagram pointer table (NDP16).
 
+use crate::net::ETH_HDR;
 use anyhow::{Context, Result};
 use rusb::{DeviceHandle, GlobalContext};
 use std::sync::atomic::{AtomicU16, Ordering};
@@ -33,7 +34,7 @@ pub struct Params {
     pub in_max: usize,
     /// Largest NTB the phone accepts from us.
     pub out_max: usize,
-    /// Datagram placement: offset % out_divisor == out_remainder.
+    /// Datagram placement: its offset % out_divisor == out_remainder.
     pub out_divisor: usize,
     pub out_remainder: usize,
     /// NDP16 alignment in NTBs we send.
@@ -62,13 +63,26 @@ impl Params {
         if p.len() < 28 {
             return None;
         }
-        let pow2 = |v: usize| if v.is_power_of_two() { v } else { 4 };
+        let out_max = (le32(p, 16) as usize).clamp(2048, 65535);
+        // Linux's cdc_ncm rule (power of two, at least 4) with a ceiling that guarantees a
+        // full frame still fits; otherwise a bogus value makes every frame get dropped.
+        let align = |v: usize| {
+            if v.is_power_of_two() && (4..=out_max / 8).contains(&v) {
+                v
+            } else {
+                4
+            }
+        };
+        let out_divisor = align(le16(p, 20));
+        let remainder = Some(le16(p, 22)).filter(|&r| r < out_divisor).unwrap_or(0);
         Some(Params {
             in_max: (le32(p, 4) as usize).clamp(2048, 65535),
-            out_max: (le32(p, 16) as usize).clamp(2048, 65535),
-            out_divisor: le16(p, 20).max(1),
-            out_remainder: le16(p, 22),
-            out_ndp_align: pow2(le16(p, 24).max(4)),
+            out_max,
+            out_divisor,
+            // The device's remainder places the payload behind the Ethernet header (NCM 1.0
+            // 3.3.4, as Linux reads it); store where the datagram itself must start.
+            out_remainder: (remainder + out_divisor - ETH_HDR % out_divisor) % out_divisor,
+            out_ndp_align: align(le16(p, 24)),
             out_max_datagrams: match le16(p, 26) {
                 0 => MAX_DATAGRAMS,
                 n => n.min(MAX_DATAGRAMS),
@@ -391,6 +405,130 @@ mod tests {
         let (n, _) = p.pack_with(1, |_| &frame, &mut out);
         for cut in 0..=n {
             parse_ntb(&out[..cut], |f| assert!(f.len() <= cut));
+        }
+    }
+
+    fn ntb_parameters(out_max: u32, divisor: usize, remainder: usize, align: usize) -> [u8; 28] {
+        let mut p = [0u8; 28];
+        p[4..8].copy_from_slice(&16384u32.to_le_bytes());
+        p[16..20].copy_from_slice(&out_max.to_le_bytes());
+        put16(&mut p, 20, divisor);
+        put16(&mut p, 22, remainder);
+        put16(&mut p, 24, align);
+        p
+    }
+
+    #[test]
+    fn remainder_aligns_the_payload_not_the_ethernet_header() {
+        let p = Params::from_ntb_parameters(&ntb_parameters(16384, 32, 4, 4), 512).unwrap();
+        let mut out = vec![0u8; p.tx_buf_len()];
+        let frame = [1u8; 60];
+        let (_, used) = p.pack_with(3, |_| &frame, &mut out);
+        assert_eq!(used, 3);
+        let ndp = le16(&out, 10);
+        for k in 0..3 {
+            assert_eq!((le16(&out, ndp + 8 + 4 * k) + ETH_HDR) % 32, 4);
+        }
+    }
+
+    #[test]
+    fn hostile_alignment_values_still_send_full_frames() {
+        let frame = [2u8; 1514];
+        for v in [0, 1, 3, 1024, 2048, 32768, 65535] {
+            for params in [
+                ntb_parameters(2048, v, 0, 4),
+                ntb_parameters(2048, 4, v, 4),
+                ntb_parameters(2048, 4, 0, v),
+            ] {
+                let p = Params::from_ntb_parameters(&params, 512).unwrap();
+                let mut out = vec![0u8; p.tx_buf_len()];
+                let (n, used) = p.pack_with(1, |_| &frame, &mut out);
+                assert!(n > 0 && used == 1, "{v}: {p:?}");
+            }
+        }
+    }
+
+    /// xorshift64: deterministic, so a failure reproduces.
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 % n as u64) as usize
+        }
+
+        fn edge(&mut self) -> usize {
+            match self.below(4) {
+                0 => self.below(8),
+                1 => 1 << self.below(16),
+                2 => 65535 - self.below(8),
+                _ => self.below(65536),
+            }
+        }
+    }
+
+    #[test]
+    fn random_pack_parse_roundtrip() {
+        let mut r = Rng(0x9e37_79b9_7f4a_7c15);
+        let pool: Vec<u8> = (0..4096).map(|i| (i % 251) as u8).collect();
+        let mut out = vec![0u8; 65535];
+        for _ in 0..3000 {
+            let mut raw = ntb_parameters(r.edge() as u32, r.edge(), r.edge(), r.edge());
+            put16(&mut raw, 26, r.edge());
+            let p = Params::from_ntb_parameters(&raw, [64, 512, 1024][r.below(3)]).unwrap();
+            let frames: Vec<&[u8]> = (0..1 + r.below(40))
+                .map(|_| {
+                    let at = r.below(64);
+                    &pool[at..at + 14 + r.below(1501)]
+                })
+                .collect();
+            let (n, used) = p.pack_with(frames.len(), |i| frames[i], &mut out[..p.tx_buf_len()]);
+            assert!(used > 0 && used <= p.out_max_datagrams && n > 0, "{p:?}");
+            assert!(n <= p.out_max && !n.is_multiple_of(p.mps), "{p:?} {n}");
+            assert_eq!(le16(&out, 8), n);
+            let mut got = 0;
+            parse_ntb(&out[..n], |f| {
+                assert_eq!(f, frames[got]);
+                got += 1;
+            });
+            assert_eq!(got, used, "{p:?}");
+        }
+    }
+
+    #[test]
+    fn random_input_never_panics_the_parser() {
+        let mut r = Rng(1);
+        let frame = [0xa5u8; 200];
+        let p = params();
+        let mut valid = vec![0u8; p.tx_buf_len()];
+        let (n, _) = p.pack_with(3, |_| &frame, &mut valid);
+        let ndp = le16(&valid, 10);
+        for _ in 0..5000 {
+            let mut b = if r.below(4) > 0 {
+                valid[..n].to_vec()
+            } else {
+                (0..r.below(256)).map(|_| r.below(256) as u8).collect()
+            };
+            for _ in 0..1 + r.below(8) {
+                if b.len() >= 4 {
+                    // Favour the NTH16 and NDP16 fields, where the offsets live.
+                    let at = match r.below(3) {
+                        0 => 4 + r.below(8),
+                        1 => ndp + r.below(24),
+                        _ => r.below(b.len()),
+                    }
+                    .min(b.len() - 2);
+                    let v = r.edge() % [65536, 1024][r.below(2)];
+                    put16(&mut b, at, v);
+                }
+            }
+            if r.below(3) == 0 {
+                b.truncate(r.below(b.len() + 1));
+            }
+            parse_ntb(&b, |f| assert!(f.len() <= b.len()));
+            let _ = Params::from_ntb_parameters(&b, 512);
         }
     }
 }

@@ -15,6 +15,7 @@ const MSG_PACKET: u32 = 0x0000_0001;
 const MSG_INIT: u32 = 0x0000_0002;
 const MSG_QUERY: u32 = 0x0000_0004;
 const MSG_SET: u32 = 0x0000_0005;
+const MSG_KEEPALIVE: u32 = 0x0000_0008;
 const CMPLT: u32 = 0x8000_0000;
 
 const OID_802_3_PERMANENT_ADDRESS: u32 = 0x0101_0101;
@@ -93,14 +94,16 @@ impl TxLimits {
         let (mut len, mut used, mut last) = (0, 0, 0);
         for i in 0..count {
             let f = frame(i);
-            let msg = (PACKET_HDR_LEN + f.len()).next_multiple_of(self.align);
-            if used > 0 && (used == self.max_pkts || len + msg > soft) {
+            let raw = PACKET_HDR_LEN + f.len();
+            if used > 0 && (used == self.max_pkts || len + raw > soft) {
                 break;
             }
-            if len + msg > soft {
+            if len + raw > soft {
                 // A frame bigger than the phone accepts: drop it rather than wedge the queue.
                 return (0, 1);
             }
+            // The last message needs no alignment padding, so padding must not push a frame out.
+            let msg = raw.next_multiple_of(self.align).min(soft - len);
             let hdr = [
                 MSG_PACKET,
                 msg as u32,
@@ -205,7 +208,15 @@ impl Control<'_> {
                     return Ok(buf);
                 }
                 // Stale replies, status indications, "not ready yet": keep waiting.
-                Ok(_) | Err(rusb::Error::Pipe) | Err(rusb::Error::Timeout) => {}
+                Ok(n) => {
+                    // The device may probe us mid-handshake; Linux's rndis_host answers it.
+                    if let Some(reply) = keepalive_cmplt(&buf[..n]) {
+                        let _ =
+                            self.h
+                                .write_control(0x21, 0x00, 0, self.ctrl_if, &reply, CTRL_TIMEOUT);
+                    }
+                }
+                Err(rusb::Error::Pipe) | Err(rusb::Error::Timeout) => {}
                 Err(e) => return Err(e).context("RNDIS GET_ENCAPSULATED_RESPONSE"),
             }
             std::thread::sleep(Duration::from_millis(10));
@@ -261,7 +272,7 @@ pub fn initialize(
     let mac = c
         .query(OID_802_3_PERMANENT_ADDRESS)
         .ok()
-        .and_then(|b| b.get(..6).map(|s| s.try_into().unwrap()));
+        .and_then(|b| unicast_mac(&b));
     let mut last = None;
     for filter in PACKET_FILTERS {
         match c.set(OID_GEN_CURRENT_PACKET_FILTER, &filter.to_le_bytes()) {
@@ -270,6 +281,24 @@ pub fn initialize(
         }
     }
     Err(last.unwrap()).context("RNDIS set packet filter")
+}
+
+/// The completion owed to a device-sent REMOTE_NDIS_KEEPALIVE_MSG, echoing its request ID.
+fn keepalive_cmplt(msg: &[u8]) -> Option<[u8; 16]> {
+    if msg.len() < 12 || le32(msg, 0) != MSG_KEEPALIVE {
+        return None;
+    }
+    let mut r = [0u8; 16];
+    r[..4].copy_from_slice(&(CMPLT | MSG_KEEPALIVE).to_le_bytes());
+    r[4..8].copy_from_slice(&16u32.to_le_bytes());
+    r[8..12].copy_from_slice(&msg[8..12]);
+    Some(r)
+}
+
+/// The reported MAC, unless it cannot be an interface address (all-zero or group bit set).
+fn unicast_mac(b: &[u8]) -> Option<[u8; 6]> {
+    let mac: [u8; 6] = b.get(..6)?.try_into().ok()?;
+    (mac != [0; 6] && mac[0] & 1 == 0).then_some(mac)
 }
 
 /// Payload of a QUERY_CMPLT: InformationBufferLength @16, InformationBufferOffset @20.
@@ -411,5 +440,132 @@ mod tests {
         r[20..24].copy_from_slice(&u32::MAX.to_le_bytes());
         assert_eq!(parse_query_cmplt(&r), None);
         assert_eq!(parse_query_cmplt(&cmplt(b"x", 64)), None);
+    }
+
+    #[test]
+    fn alignment_padding_never_drops_a_frame() {
+        // 44 + 1514 = 1558 fits in 1600, but rounded up to 128 it is 1664.
+        let l = TxLimits {
+            max_pkts: 4,
+            max_xfer: 1600,
+            align: 128,
+            mps: 512,
+        };
+        let frame = [3u8; 1514];
+        let mut out = vec![0u8; l.buf_len()];
+        let (n, used) = l.pack(&[&frame, &frame], &mut out);
+        assert_eq!(used, 1);
+        assert!((1558..=l.max_xfer).contains(&n));
+        let mut got = 0;
+        parse_packets(&out[..n], |f| got += usize::from(f == frame));
+        assert_eq!(got, 1);
+    }
+
+    #[test]
+    fn answers_device_keepalive() {
+        let msg: Vec<u8> = [MSG_KEEPALIVE, 12, 77]
+            .iter()
+            .flat_map(|v: &u32| v.to_le_bytes())
+            .collect();
+        let want: Vec<u8> = [CMPLT | MSG_KEEPALIVE, 16, 77, 0]
+            .iter()
+            .flat_map(|v: &u32| v.to_le_bytes())
+            .collect();
+        assert_eq!(keepalive_cmplt(&msg).map(|r| r.to_vec()), Some(want));
+        assert_eq!(keepalive_cmplt(&msg[..11]), None);
+        assert_eq!(keepalive_cmplt(&[0u8; 16]), None);
+    }
+
+    #[test]
+    fn rejects_unusable_mac() {
+        assert_eq!(unicast_mac(&[0; 6]), None);
+        assert_eq!(unicast_mac(&[0xff; 6]), None);
+        assert_eq!(unicast_mac(&[1, 0, 0x5e, 0, 0, 1]), None);
+        assert_eq!(unicast_mac(&[2, 1, 2, 3, 4]), None);
+        assert_eq!(unicast_mac(&[2, 1, 2, 3, 4, 5]), Some([2, 1, 2, 3, 4, 5]));
+    }
+
+    /// xorshift64: deterministic, so a failure reproduces.
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 % n as u64) as usize
+        }
+    }
+
+    fn random_limits(r: &mut Rng) -> TxLimits {
+        let mut cmplt = [0u8; 52];
+        for off in [32, 36, 40] {
+            let v = match r.below(4) {
+                0 => 0,
+                1 => u32::MAX as usize,
+                2 => r.below(16),
+                _ => r.below(70_000),
+            } as u32;
+            cmplt[off..off + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        let mut l = limits(1, 1, [64, 512, 1024][r.below(3)]);
+        l.apply_init_cmplt(&cmplt);
+        l
+    }
+
+    #[test]
+    fn random_pack_parse_roundtrip() {
+        let mut r = Rng(0x9e37_79b9_7f4a_7c15);
+        let pool: Vec<u8> = (0..4096).map(|i| (i % 251) as u8).collect();
+        let mut out = vec![0u8; 64 * 1024];
+        for _ in 0..3000 {
+            let l = random_limits(&mut r);
+            let frames: Vec<&[u8]> = (0..1 + r.below(40))
+                .map(|_| {
+                    let at = r.below(64);
+                    &pool[at..at + 14 + r.below(1501)]
+                })
+                .collect();
+            let (n, used) = l.pack(&frames, &mut out[..l.buf_len()]);
+            assert!(used > 0 && used <= l.max_pkts && n > 0, "{l:?}");
+            assert!(n <= l.max_xfer && !n.is_multiple_of(l.mps), "{l:?} {n}");
+            let mut got = 0;
+            parse_packets(&out[..n], |f| {
+                assert_eq!(f, frames[got]);
+                got += 1;
+            });
+            assert_eq!(got, used, "{l:?}");
+        }
+    }
+
+    #[test]
+    fn random_input_never_panics_the_parsers() {
+        let mut r = Rng(1);
+        let frame = [0xa5u8; 200];
+        let mut valid = vec![0u8; 2048];
+        let (n, _) = limits(3, 8, 512).pack(&[&frame, &frame, &frame], &mut valid);
+        for _ in 0..5000 {
+            let mut b = if r.below(2) == 0 {
+                valid[..n].to_vec()
+            } else {
+                (0..r.below(256)).map(|_| r.below(256) as u8).collect()
+            };
+            for _ in 0..1 + r.below(8) {
+                if b.len() >= 4 {
+                    let at = r.below(b.len() - 3);
+                    let v = match r.below(3) {
+                        0 => u32::MAX,
+                        1 => r.below(1024) as u32,
+                        _ => MSG_PACKET,
+                    };
+                    b[at..at + 4].copy_from_slice(&v.to_le_bytes());
+                }
+            }
+            b.truncate(r.below(b.len() + 1));
+            parse_packets(&b, |f| assert!(f.len() <= b.len()));
+            let _ = parse_query_cmplt(&b);
+            let _ = keepalive_cmplt(&b);
+            limits(1, 1, 512).apply_init_cmplt(&b);
+        }
     }
 }
