@@ -11,6 +11,9 @@ pub const LABEL: &str = "com.usb-android-tethering";
 pub const PLIST: &str = "/Library/LaunchDaemons/com.usb-android-tethering.plist";
 pub const BIN: &str = "/Library/PrivilegedHelperTools/usb-android-tethering";
 pub const LOG: &str = "/var/log/usb-android-tethering.log";
+/// Longer than the 20 s after which launchd, by its long-documented default, kills a job that
+/// ignores SIGTERM: giving up sooner would fail an upgrade that was about to succeed.
+const STOP_WAIT: Duration = Duration::from_secs(30);
 
 fn launchctl(args: &[&str]) -> Result<()> {
     let out = Command::new("/bin/launchctl")
@@ -41,7 +44,7 @@ fn bootout() -> Result<()> {
         return Ok(());
     }
     let _ = launchctl(&["bootout", &format!("system/{LABEL}")]);
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let deadline = Instant::now() + STOP_WAIT;
     while is_loaded() {
         if Instant::now() >= deadline {
             bail!(
@@ -595,6 +598,44 @@ mod tests {
         let meta = std::fs::symlink_metadata(&to).unwrap();
         assert!(meta.is_file());
         assert_eq!(meta.mode() & 0o077, 0, "nobody else can open it");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    #[ignore = "needs root on macOS"]
+    fn installing_over_a_binary_gives_a_new_root_owned_file_without_the_sources_access_list() {
+        let dir = scratch("rootcopy");
+        let (from, bin) = (dir.join("from"), dir.join("bin"));
+        std::fs::write(&from, b"new").unwrap();
+        std::os::unix::fs::chown(&from, Some(501), Some(20)).unwrap();
+        let acl = Command::new("/bin/chmod")
+            .args(["+a", "everyone allow write"])
+            .arg(&from)
+            .status()
+            .unwrap();
+        assert!(acl.success());
+        std::fs::write(&bin, b"old").unwrap();
+        let mut running = std::fs::File::open(&bin).unwrap();
+
+        copy_into_place(&from, &bin).unwrap();
+
+        let meta = std::fs::symlink_metadata(&bin).unwrap();
+        assert_eq!(
+            (meta.uid(), meta.gid(), meta.mode() & 0o7777),
+            (0, 0, 0o755)
+        );
+        let ls = Command::new("/bin/ls")
+            .arg("-le")
+            .arg(&bin)
+            .output()
+            .unwrap();
+        // An access list is printed as extra lines under the file.
+        assert_eq!(String::from_utf8_lossy(&ls.stdout).lines().count(), 1);
+        // Replaced, not overwritten: a running daemon keeps the file it was started from.
+        let mut old = String::new();
+        std::io::Read::read_to_string(&mut running, &mut old).unwrap();
+        assert_eq!(old, "old");
+        assert_eq!(std::fs::read(&bin).unwrap(), b"new");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
