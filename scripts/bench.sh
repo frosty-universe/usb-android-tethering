@@ -1,9 +1,10 @@
 #!/bin/zsh
 # Measures the running tether's efficiency: CPU time per megabyte actually carried.
 #
-# Usage:  scripts/bench.sh [label] [bytes]
+# Usage:  scripts/bench.sh [label] [bytes] [runs]
 #   label  free text printed in the header            (default: "bench")
 #   bytes  size of the test download that generates load (default: 30000000)
+#   runs   downloads to measure; the median is the result (default: 3)
 #
 # Requirements: a connected, online tether (`usb-android-tethering status` says "online").
 # No root needed.
@@ -19,6 +20,8 @@ export LC_ALL=C         # a comma decimal separator would break the arithmetic
 
 label=${1:-bench}
 bytes=${2:-30000000}
+runs=${3:-3}
+[[ $bytes == <1-> && $runs == <1-> ]] || { print -u2 "bytes and runs must be positive integers"; exit 2 }
 status_file=/var/run/usb-android-tethering.json
 
 command -v python3 >/dev/null || { print -u2 "python3 is required"; exit 1; }
@@ -53,19 +56,33 @@ print "== $label (pid $pid)"
 top -l 2 -s 10 -pid "$pid" -stats pid,cpu,idlew | tail -1 |
   awk '{ printf "background (10 s): cpu %s%%  idle wakeups %s\n", $2, $3 }'
 
-s0=$(sample) || exit 1
-read c0 b0 t0 <<< "$s0"
-if ! curl -sS -m 180 -o /dev/null -w 'download:          %{size_download} B at %{speed_download} B/s\n' \
-  "https://speed.cloudflare.com/__down?bytes=${bytes}"; then
-  print -u2 "test download failed; check connectivity and re-run"
-  exit 1
-fi
-s1=$(sample) || exit 1
-read c1 b1 t1 <<< "$s1"
+median() {
+  print -l "$@" | sort -n |
+    awk '{ v[NR] = $1 } END { printf "%.2f", (v[int((NR + 1) / 2)] + v[int(NR / 2) + 1]) / 2 }'
+}
 
-awk -v c="$((c1 - c0))" -v b="$((b1 - b0))" -v w="$((t1 - t0))" 'BEGIN {
-  printf "carried:           %.1f MB in %.1f s (%.1f MB/s)\n", b / 1e6, w, b / 1e6 / w
-  printf "cpu:               %.2f s = %.1f%% of one core\n", c, 100 * c / w
-  printf "cpu per MB:        %.1f ms\n", (b > 0) ? 1000 * c / (b / 1e6) : 0
-}'
+speeds=() cpus=() costs=()
+for run in {1..$runs}; do
+  s0=$(sample) || exit 1
+  read c0 b0 t0 <<< "$s0"
+  # -f: an HTTP error page must not pass for the test download.
+  if ! curl -fsS -m 180 -o /dev/null "https://speed.cloudflare.com/__down?bytes=${bytes}"; then
+    print -u2 "test download failed; check connectivity and re-run"
+    exit 1
+  fi
+  s1=$(sample) || exit 1
+  read c1 b1 t1 <<< "$s1"
+  if (( b1 - b0 < bytes )); then
+    print -u2 "the tether carried less than the download; is another network the default?"
+    exit 1
+  fi
+  read speed cpu cost <<< "$(awk -v c="$((c1 - c0))" -v b="$((b1 - b0))" -v w="$((t1 - t0))" \
+    'BEGIN { printf "%.2f %.2f %.2f", b / 1e6 / w, 100 * c / w, 1000 * c / (b / 1e6) }')"
+  print "run $run/$runs:  $speed MB/s  cpu $cpu% of one core  $cost ms CPU per MB"
+  speeds+=$speed cpus+=$cpu costs+=$cost
+done
+
+print "median speed:      $(median $speeds) MB/s"
+print "median cpu:        $(median $cpus)% of one core"
+print "median cpu per MB: $(median $costs) ms"
 ps -o rss= -p "$pid" | awk '{ printf "memory (RSS):      %.1f MB\n", $1 / 1024 }'

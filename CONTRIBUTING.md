@@ -6,8 +6,8 @@ By participating you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Ways to help
 
-- **Test on your phone.** Reports from brands other than Samsung are especially valuable. Open a [device report](https://github.com/frosty-universe/usb-android-tethering/issues/new/choose) with the output of `usb-android-tethering devices --json` and `status --json`.
-- **Report bugs** using the bug template. Include `-vv` logs where possible.
+- **Test on your phone.** Reports from brands other than Samsung are especially valuable. Open a [device report](https://github.com/frosty-universe/usb-android-tethering/issues/new/choose) with the output of `usb-android-tethering diagnose`.
+- **Report bugs** using the bug template. Include the output of `usb-android-tethering diagnose` (privacy-safe) and, if you can, `-vv` logs with serial numbers and IP addresses removed.
 - **Improve the docs.** Unclear wording counts as a bug.
 - **Send code.** For anything larger than a small fix, please open an issue first so we can agree on the approach.
 
@@ -31,9 +31,15 @@ cargo test --locked
 cargo build --locked --release
 ```
 
-CI runs these on `macos-latest` (Apple Silicon), on `macos-15-intel`, and on the minimum supported Rust version (1.88, from `rust-version` in `Cargo.toml`). `cargo fmt --check` runs only on the stable toolchain. After the build it also runs a smoke test with no root and no phone: `--version`, `--help`, `devices --json` and `status --json`. CI sets `RUSTFLAGS=-D warnings`, so a warning fails the build locally only if you set the same.
+CI runs them with stable Rust on Apple silicon and Intel macOS, and with Rust 1.88 (the minimum in `Cargo.toml`) on Intel, followed by a smoke test that needs no root or phone. `cargo fmt` is checked on stable only. CI sets `RUSTFLAGS=-D warnings`; set it locally to get the same result.
 
-`cargo test` needs macOS but no phone and no root: it uses `/usr/bin/plutil` and `/bin/sleep`, and writes only to the temporary directory.
+CI also:
+
+- runs the tests marked `#[ignore]` as root on real macOS (not the benchmarks), then [`scripts/ci/integration.sh`](scripts/ci/integration.sh), which installs and uninstalls the service and refuses to run outside CI;
+- runs shellcheck, actionlint and a 60 s fuzz of the parsers on Linux (locally: `cd fuzz && cargo run --release -- 60`);
+- checks dependency advisories, licences and sources against `deny.toml` when dependencies change, and weekly.
+
+`cargo test` needs macOS, but no phone and no root.
 
 ### Testing with a phone
 

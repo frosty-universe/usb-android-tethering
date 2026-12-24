@@ -1,0 +1,22 @@
+# Dependency policy, checked by .github/workflows/deny.yml with `cargo deny check`.
+
+[graph]
+# The only platforms this program is built for.
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"]
+
+[advisories]
+yanked = "deny"
+
+[licenses]
+# Exactly what the dependency tree needs; add to it only when a new crate requires it.
+# The libusb that `rusb` vendors is LGPL-2.1, which crate metadata does not show.
+allow = ["MIT", "Apache-2.0", "Unicode-3.0"]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

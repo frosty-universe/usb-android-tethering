@@ -26,10 +26,11 @@ esac
 
 if [ -z "$version" ]; then
   say "Finding the latest release"
-  release_json=$(curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 3 \
-    "https://api.github.com/repos/$REPO/releases/latest") \
+  # The redirect needs no API, which is rate limited.
+  latest=$(curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 3 \
+    -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest") \
     || fail "could not read the latest release"
-  version=$(printf '%s\n' "$release_json" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -1)
+  version=${latest##*/releases/tag/}
 fi
 case $version in
   *[!0-9A-Za-z.+-]*) fail "version must look like vX.Y.Z (got '$version')" ;;

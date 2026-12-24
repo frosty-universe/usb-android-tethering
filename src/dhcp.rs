@@ -19,10 +19,10 @@ const BUDGET: Duration = Duration::from_secs(24);
 /// REQUESTs sent for one offer before going back to DISCOVER (RFC 2131 §4.4.1).
 const REQUEST_SENDS: u32 = 4;
 
-/// Wait after the `n`th send (from 0). Short at first: a phone that has only just switched
-/// tethering on often misses the first DISCOVER.
+/// Wait after the `n`th send (from 0). Short: a phone that has only just switched tethering on
+/// often misses the first DISCOVER, and on a cable to one phone nobody else pays for a retry.
 fn retry_timeout(n: u32) -> Duration {
-    Duration::from_millis(500 << n.min(3))
+    Duration::from_millis(500 << n.min(1))
 }
 
 #[derive(Clone, Debug)]
@@ -150,14 +150,14 @@ struct Offer {
 }
 
 /// What to do after a datagram from the phone.
-enum Step {
+pub(crate) enum Step {
     Wait,
     SendNow,
     Done(Result<Lease>),
 }
 
 /// The DISCOVER → OFFER → REQUEST → ACK exchange, free of I/O.
-struct Client {
+pub(crate) struct Client {
     mac: [u8; 6],
     /// Kept across retransmissions so a slow reply still counts; changed on every restart so a
     /// late ACK or NAK can't answer a newer REQUEST.
@@ -168,7 +168,7 @@ struct Client {
 }
 
 impl Client {
-    fn new(mac: [u8; 6], xid: u32) -> Self {
+    pub(crate) fn new(mac: [u8; 6], xid: u32) -> Self {
         Client {
             mac,
             xid,
@@ -183,7 +183,7 @@ impl Client {
     }
 
     /// The next message to broadcast and how long to wait for its answer; `None` gives up.
-    fn transmit(&mut self, elapsed: Duration) -> Option<(Vec<u8>, Duration)> {
+    pub(crate) fn transmit(&mut self, elapsed: Duration) -> Option<(Vec<u8>, Duration)> {
         if self.offer.is_some() && self.sends >= REQUEST_SENDS {
             self.restart();
             self.sends = 0;
@@ -205,7 +205,7 @@ impl Client {
         Some((msg, timeout))
     }
 
-    fn receive(&mut self, p: &[u8]) -> Step {
+    pub(crate) fn receive(&mut self, p: &[u8]) -> Step {
         let Some(r) = parse(p, self.xid) else {
             return Step::Wait;
         };
@@ -269,7 +269,16 @@ pub fn acquire(link: &Link, rx: &Receiver<Vec<u8>>) -> Result<Lease> {
             }
         }
     }
-    bail!("no DHCP lease from the phone (is USB tethering switched on?)")
+    bail!(no_lease(link.is_alive()))
+}
+
+/// An unplug or stop must not be reported as a phone with tethering switched off.
+fn no_lease(link_alive: bool) -> &'static str {
+    if link_alive {
+        "no DHCP lease from the phone (is USB tethering switched on?)"
+    } else {
+        "DHCP check interrupted: the phone disconnected or the driver is stopping"
+    }
 }
 
 #[cfg(test)]
@@ -319,10 +328,16 @@ mod tests {
     }
 
     #[test]
+    fn interrupted_check_does_not_blame_tethering() {
+        assert!(no_lease(true).contains("tethering"));
+        assert!(!no_lease(false).contains("tethering"));
+    }
+
+    #[test]
     fn retry_schedule_starts_short_and_caps() {
         let ms: Vec<u128> = (0..6).map(|n| retry_timeout(n).as_millis()).collect();
-        assert_eq!(ms, [500, 1000, 2000, 4000, 4000, 4000]);
-        assert_eq!(retry_timeout(u32::MAX), Duration::from_secs(4));
+        assert_eq!(ms, [500, 1000, 1000, 1000, 1000, 1000]);
+        assert_eq!(retry_timeout(u32::MAX), Duration::from_secs(1));
     }
 
     #[test]

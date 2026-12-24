@@ -10,24 +10,26 @@ What the program itself controls, and what this document tracks, is **cost**: th
 
 ## Methodology
 
-Run `scripts/bench.sh [label] [bytes]` against an online tether. It needs no root, but it does need `zsh`, `ps`, `stat`, `top`, `curl` and `python3` (for reading the status JSON). `label` is free text in the header (default `bench`); `bytes` is the download size (default 30000000). The script exits with an error if the status file does not name a live, online tether, or if the test download fails.
+Run `scripts/bench.sh [label] [bytes] [runs]` against an online tether. It needs no root, but it does need `zsh`, `ps`, `stat`, `top`, `curl` and `python3` (for reading the status JSON). `label` is free text in the header (default `bench`), `bytes` is the size of each download (default 30000000) and `runs` is the number of downloads (default 3, so about 90 MB of data by default). The result is the median of the runs. The script exits with an error if the status file does not name a live, online tether, if a download fails, or if the tether carried less than the download.
 
 What the script measures, exactly:
 
 - **CPU time** comes from `ps -o time=` for the daemon whose `pid` is in the status file, parsed from `[[dd-]hh:]mm:ss`.
 - **Bytes carried** come from the tether's own counters: `traffic.rx_bytes + traffic.tx_bytes` in `/var/run/usb-android-tethering.json`, read with `python3`.
 - **Both are sampled at the same instant**, right after the status file is rewritten. The script waits up to 7 s for the file's mtime to change, then reads CPU time, counters and wall-clock time together. The status file is rewritten at most every 5 s while online, and only when its contents change.
-- **Load** is a download of `bytes` from `https://speed.cloudflare.com/__down?bytes=N`, with a 180 s timeout, discarded entirely if it fails.
-- **Background cost** is a separate 10 s `top -l 2 -s 10 -pid PID` sample taken before the download: CPU percentage and idle wakeups.
+- **Load** is `runs` downloads of `bytes` from `https://speed.cloudflare.com/__down?bytes=N`, each with a 180 s timeout.
+- **Background cost** is a separate 10 s `top -l 2 -s 10 -pid PID` sample taken before the first download: CPU percentage and idle wakeups.
 - **Memory** is `ps -o rss=` at the end of the run.
 
-The headline metric is **CPU per MB carried**: CPU seconds between the two samples divided by megabytes carried between them. Because background traffic (other apps, a VPN's keep-alives) is counted on both sides of the ratio, it doesn't skew the result.
+The headline metric is **CPU per MB carried**: CPU seconds between the two samples around a download divided by megabytes carried between them. Because background traffic (other apps, a VPN's keep-alives) is counted on both sides of the ratio, it doesn't skew the result.
 
 Two numbers in the results below do not come from `scripts/bench.sh`; their methods are stated next to them (round-trip time from `ping`, and the BPF filter check from `netstat -B`). Everything else is a bench run.
 
 Because the cost per byte depends on packet sizes (many small packets cost more than a few full-size ones), always compare builds on the same machine, phone and traffic mix.
 
 ## Results
+
+Not re-measured for 0.3.0, which has not been tried with a real phone. These are single runs from before `bench.sh` reported medians.
 
 **Environment:**
 - MacBook, Apple Silicon, macOS 26.
@@ -42,18 +44,6 @@ Because the cost per byte depends on packet sizes (many small packets cost more 
 | Memory (RSS) | ~7 MB |
 | Round-trip time to the phone | 2.9 ms average (`ping` to the phone's gateway address) |
 | Frames macOS emits that aren't IPv4 or ARP | Dropped in the kernel, never copied to userspace (verified with `netstat -B`: 5 injected IPv6 frames rejected, ARP accepted) |
-
-Sample output:
-
-```
-== run 1 (pid 3207)
-background (10 s): cpu 5.5%  idle wakeups 64
-download:          30000000 B at 2146988 B/s
-carried:           35.1 MB in 15.0 s (2.3 MB/s)
-cpu:               1.30 s = 8.7% of one core
-cpu per MB:        37.1 ms
-memory (RSS):      7.0 MB
-```
 
 ### Optimisation history
 

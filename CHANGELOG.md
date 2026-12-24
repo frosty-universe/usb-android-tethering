@@ -6,9 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [0.3.0] - 2026-12-23
+## [0.3.0] - 2026-12-24
 
-Checked by unit tests, fuzzing of every parser that reads phone data, and macOS CI. **This version has not been tried with a real phone yet.** If it misbehaves, please [report it](https://github.com/frosty-universe/usb-android-tethering/issues) and go back to v0.2.1.
+Checked by unit tests, fuzzing of every parser that reads phone data, and install, crash and uninstall tests on real Intel and Apple silicon Macs. **This version has not been tried with a real phone yet.** If it misbehaves, please [report it](https://github.com/frosty-universe/usb-android-tethering/issues) and go back to v0.2.1.
+
+### Added
+
+- **`diagnose`**, a report about the Mac and the phone that is safe to paste into a public bug report. It leaves out serial numbers, addresses and the names of devices, networks and people.
+- `status` ends with a `Next:` line when something needs doing, and `--help` lists the exit codes.
+- Tests on real macOS as root: the network interfaces, the network service, and install, crash and uninstall of the background service. Also a simulated phone, a permanent fuzzer (`fuzz/`) and a weekly dependency check.
 
 ### Security
 
@@ -17,6 +23,7 @@ Checked by unit tests, fuzzing of every parser that reads phone data, and macOS 
 - A hostile USB device can no longer send terminal control codes through its name, turn one NCM block into thousands of frames, or fill memory with queued DHCP replies.
 - The log file cannot be swapped for a link between the check and the open.
 - `serde` updated from 1.0.229, which its authors withdrew, to 1.0.230. `cargo audit` reports nothing.
+- Phone names and log text can no longer use Unicode direction controls to disguise what a line says.
 
 ### Fixed
 
@@ -35,15 +42,29 @@ Checked by unit tests, fuzzing of every parser that reads phone data, and macOS 
 - Log rotation no longer follows symlinks, and output to a closed pipe no longer panics.
 - `install.sh` runs nothing if its download is cut short, and prints the full path of the installed command. `bench.sh` measures the daemon rather than its `sudo` wrapper.
 - Documentation, the website's example output and its preview image corrected where they no longer matched the program.
+- A stop, or a phone plugged back in, while a session was ending is acted on at once. It could wait out the retry delay of 2 to 60 s.
+- `status` works again after its file was removed while waiting for a phone.
+- A tether whose program file was deleted while it ran is still recognised. `status` said it was not running. Found by the new tests on a real Mac.
+- A log file that was deleted or moved is created again, instead of the log growing unseen.
+- `install` refuses while a foreground run is active even if the service is already installed, and gives the old service up to 30 s to stop.
+- `devices --json` prints JSON when USB cannot be read.
+- Unplugging during the DHCP check is no longer reported as tethering being off.
+- The log says which `adb` was refused and why, and the `adb` server no longer keeps the folder you started from busy.
+- `install.sh` checks for Rust, the Xcode Command Line Tools and a way to ask for the password before it downloads and builds, does not depend on GitHub's rate-limited API, and gives up on a stalled download.
+- `bench.sh` rejects runs that did not go through the phone.
+- Website: install commands are no longer cut off, and copy buttons have their styling back.
 
 ### Changed
 
-- **Faster connection.** The DHCP readiness check retransmits after 0.5 s instead of 4 s, and the address macOS obtains is noticed within about 100 ms instead of up to 500 ms.
+- **Faster connection.** The DHCP readiness check is repeated after 0.5 s and then every second instead of every 4 s, and the address macOS obtains is noticed within about 100 ms instead of up to 500 ms.
 - The USB and transmit threads run at macOS's interactive priority, and the transmit queue no longer locks a mutex or allocates per transfer.
 - DHCP restarts after a lost address back off from 30 s to 5 minutes, because each one disturbs other network clients.
 - `devices --json` reports `native_status` for phones that a macOS driver has claimed.
-- Every dependency is at its newest version that supports Rust 1.88, including `libc` 0.2.192, `ctrlc` 3.5.4 and `serde_json` 1.0.157. `codeql-action` is at 4.39.6.
+- Every dependency is at its newest version that supports Rust 1.88, including `libc` 0.2.192, `ctrlc` 3.5.4 and `serde_json` 1.0.157. `codeql-action` is at 4.39.7.
 - A pre-release tag is published as a pre-release and leaves the Homebrew tap alone.
+- NCM packets are packed without divisions: about 5 ns instead of 14 ns for a small frame (measured on Linux, x86-64).
+- `bench.sh` downloads three times and reports medians.
+- README and FAQ are shorter and start with installing and troubleshooting.
 
 ## [0.2.1] - 2026-11-20
 

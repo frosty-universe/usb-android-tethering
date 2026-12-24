@@ -4,10 +4,6 @@
 
 Security fixes are made on the latest release and on `main`.
 
-| Version | Supported |
-|---|---|
-| 0.3.x | ✓ |
-
 ## Reporting a vulnerability
 
 **Please don't open a public issue for security problems.**
@@ -53,11 +49,10 @@ The daemon opens **no network sockets** and listens on nothing. It exchanges fra
 | Path | Owner / mode | Notes |
 |---|---|---|
 | `/Library/PrivilegedHelperTools/usb-android-tethering` | `root:wheel 0755` | Set explicitly before the binary is renamed into place. The directory is a root-owned system location, never a Homebrew prefix. |
-| `/Library/LaunchDaemons/com.usb-android-tethering.plist` | root, `0644` (process umask) | Written by the installer running as root. |
+| `/Library/LaunchDaemons/com.usb-android-tethering.plist` | root, `0644` (explicit) | Written by the installer running as root. |
 | `/var/run/usb-android-tethering.json` | root, `0644` (explicit) | Status only (addresses, counters). No secrets. Replaced atomically. |
-| `/var/log/usb-android-tethering.log` | root, `0644` (process umask) | Contains no traffic contents. Rotated to `.log.1` at 5 MB. |
-
-The plist and log are ordinary files created by a root process with the default umask. The status file sets `0644` explicitly. A restrictive umask makes the implicit modes more restrictive, never less.
+| `/var/run/usb-android-tethering.lock` | root, `0600` | Keeps two instances apart. |
+| `/var/log/usb-android-tethering.log` | root, `0644` (process umask) | No traffic contents, but it can hold IP addresses and the phone's serial number. Rotated to `.log.1` at 5 MB. |
 
 ### Network exposure
 

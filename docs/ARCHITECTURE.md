@@ -176,7 +176,7 @@ Publishing a service only in the dynamic store with `OverridePrimary` (the vpnc-
 
 ### Why macOS does DHCP
 
-When macOS's IPConfiguration agent owns the lease, renewals, network signatures, DNS and routes all behave exactly as on any wired network. The built-in DHCP client in `dhcp.rs` is used only as a fast readiness check before the interface is created. It retransmits after 0.5, 1, 2 and then every 4 s, and gives up after about 24 s.
+When macOS's IPConfiguration agent owns the lease, renewals, network signatures, DNS and routes all behave exactly as on any wired network. The built-in DHCP client in `dhcp.rs` is used only as a fast readiness check before the interface is created. It retransmits after 0.5 s and then every 1 s, and gives up after about 24 s.
 
 ### Why asynchronous libusb
 
@@ -217,3 +217,5 @@ Configuration changes happen a handful of times per session, so the cost of a su
 | `state.rs` | Status file (atomic, write-on-change), instance lock |
 | `logging.rs` | Leveled logger, colour, file output, rotation |
 | `adb.rs` | Optional automatic tethering switch |
+| `diagnose.rs` | The privacy-safe report for bug reports |
+| `sim.rs` | A simulated phone, for tests only |

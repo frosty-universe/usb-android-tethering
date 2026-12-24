@@ -1,6 +1,6 @@
 # Release readiness: 0.3.0
 
-The owner asked for this release on 2026-12-23, knowing that it has not been tried on hardware.
+The owner asked for this release on 2026-12-23 and again on 2026-12-24, knowing that it has not been tried on hardware.
 
 | Gate | State |
 |---|---|

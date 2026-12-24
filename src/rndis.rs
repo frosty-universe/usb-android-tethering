@@ -317,6 +317,7 @@ fn le32(b: &[u8], off: usize) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::hint::black_box;
 
     fn limits(max_pkts: usize, align: usize, mps: usize) -> TxLimits {
         TxLimits {
@@ -566,6 +567,52 @@ mod tests {
             let _ = parse_query_cmplt(&b);
             let _ = keepalive_cmplt(&b);
             limits(1, 1, 512).apply_init_cmplt(&b);
+        }
+    }
+
+    /// Best of 7 runs, so scheduler noise does not count.
+    fn ns_per_frame(mut run: impl FnMut() -> usize) -> f64 {
+        (0..7)
+            .map(|_| {
+                let (t, mut frames) = (std::time::Instant::now(), 0);
+                for _ in 0..20_000 {
+                    frames += run();
+                }
+                t.elapsed().as_nanos() as f64 / frames as f64
+            })
+            .fold(f64::MAX, f64::min)
+    }
+
+    #[test]
+    #[ignore = "benchmark"]
+    fn bench_rndis() {
+        // A Samsung phone's limits: 15 packets, 23,700 bytes, alignment 16.
+        let l = TxLimits {
+            max_pkts: 15,
+            max_xfer: 23_700,
+            align: 16,
+            mps: 512,
+        };
+        let mut out = vec![0u8; l.buf_len()];
+        for size in [1514, 60] {
+            let frame = vec![0xa5u8; size];
+            let (n, used) = l.pack_with(15, |_| &frame, &mut out);
+            assert_eq!(used, 15);
+            let pack = ns_per_frame(|| {
+                let f = black_box(frame.as_slice());
+                let r = black_box(&l).pack_with(black_box(15), |_| f, &mut out);
+                black_box(&mut out);
+                r.1
+            });
+            let parse = ns_per_frame(|| {
+                let mut got = 0;
+                parse_packets(black_box(&out[..n]), |f| {
+                    black_box(f);
+                    got += 1;
+                });
+                got
+            });
+            println!("rndis {size:>4} B x{used}: pack {pack:.2}, parse {parse:.2} ns/frame");
         }
     }
 }

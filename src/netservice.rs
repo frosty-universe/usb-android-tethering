@@ -716,4 +716,130 @@ mod tests {
         let stray = "<dictionary> {\n  Addresses : <array> {\n    0 : 10.0.0.9\n  }\n}\n";
         assert!(parse_info(&format!("  No such key\n{stray}")).is_none());
     }
+
+    // The tests below edit this Mac's real network preferences.
+    static PREFS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    const HOST: &str = "feth7070";
+
+    /// Service names as System Settings ranks them.
+    fn listed() -> Vec<String> {
+        let out = Command::new("/usr/sbin/networksetup")
+            .arg("-listnetworkserviceorder")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter(|l| l.starts_with('(') && !l.starts_with("(Hardware Port:"))
+            .filter_map(|l| l.split_once(") ").map(|(_, name)| name.to_string()))
+            .collect()
+    }
+
+    fn others() -> Vec<String> {
+        let mut names = listed();
+        names.retain(|n| n != SERVICE_NAME);
+        names
+    }
+
+    fn raw_order() -> Option<Vec<String>> {
+        service_order(&current_set().unwrap()).unwrap()
+    }
+
+    fn ifconfig(action: &str) -> bool {
+        Command::new("/sbin/ifconfig")
+            .args([HOST, action])
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+
+    /// Removes what a test added, also when it fails.
+    struct Restore {
+        names: Vec<String>,
+        order: Option<Vec<String>>,
+        made_interface: bool,
+        _lock: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl Restore {
+        fn new() -> Self {
+            let lock = PREFS.lock().unwrap_or_else(|e| e.into_inner());
+            // Never delete a service that was here before the test.
+            assert!(!exists().unwrap(), "run `cleanup` or `uninstall` first");
+            let (names, order) = (listed(), raw_order());
+            assert!(!names.is_empty(), "networksetup listed no services");
+            Self {
+                names,
+                order,
+                made_interface: ifconfig("create"),
+                _lock: lock,
+            }
+        }
+
+        /// Ours is listed once and the user's services keep their order.
+        fn check_installed(&self) -> Vec<String> {
+            assert!(exists().unwrap());
+            let names = listed();
+            assert_eq!(others(), self.names);
+            assert_eq!(names.len(), self.names.len() + 1, "{names:?}");
+            names
+        }
+    }
+
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            if let Err(e) = remove() {
+                eprintln!("could not restore the network preferences: {e:#}");
+            }
+            if self.made_interface {
+                ifconfig("destroy");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "needs root on macOS"]
+    fn macos_install_as_primary_goes_first() {
+        let before = Restore::new();
+        install(HOST, true).unwrap();
+        assert_eq!(before.check_installed()[0], SERVICE_NAME);
+    }
+
+    #[test]
+    #[ignore = "needs root on macOS"]
+    fn macos_install_as_fallback_goes_last() {
+        let before = Restore::new();
+        install(HOST, false).unwrap();
+        let names = before.check_installed();
+        assert_eq!(names.last().map(String::as_str), Some(SERVICE_NAME));
+    }
+
+    #[test]
+    #[ignore = "needs root on macOS"]
+    fn macos_reinstall_then_remove_restores_the_order() {
+        let before = Restore::new();
+        install(HOST, true).unwrap();
+        install(HOST, true).unwrap();
+        assert_eq!(before.check_installed()[0], SERVICE_NAME);
+        assert!(remove().unwrap());
+        assert_eq!(listed(), before.names);
+        assert_eq!(raw_order(), before.order);
+        assert!(!remove().unwrap());
+    }
+
+    #[test]
+    #[ignore = "needs root on macOS"]
+    fn macos_service_without_an_address_has_no_info() {
+        let _restore = Restore::new();
+        // The link stays down, so DHCP never runs.
+        install(HOST, true).unwrap();
+        assert!(info().unwrap().is_none());
+    }
+
+    #[test]
+    #[ignore = "needs root on macOS"]
+    fn macos_reports_a_primary_interface() {
+        let _lock = PREFS.lock().unwrap_or_else(|e| e.into_inner());
+        // A CI machine is online, so `None` would mean the store output was not understood.
+        assert!(primary_interface().is_some());
+    }
 }

@@ -3,6 +3,8 @@ name: CI
 on:
   push:
     branches: [main]
+    # Only on push: a path filter on pull_request would leave a required check waiting forever.
+    paths-ignore: ["docs/**", "**/*.md"]
   pull_request:
   workflow_dispatch:
 
@@ -30,7 +32,9 @@ jobs:
             toolchain: stable
           - os: macos-15-intel # Intel (x86_64)
             toolchain: stable
-          - os: macos-latest # minimum supported Rust version (rust-version in Cargo.toml)
+          # Minimum supported Rust (rust-version in Cargo.toml). Nothing is arch-specific, so
+          # this runs on Intel and leaves the scarcer arm64 runners to the jobs that need them.
+          - os: macos-15-intel
             toolchain: "1.88"
     steps:
       # Actions are pinned to commit SHAs (tag in the trailing comment).
@@ -80,3 +84,96 @@ jobs:
           name: usb-android-tethering-${{ runner.arch }}
           path: target/release/usb-android-tethering
           if-no-files-found: error
+
+  integration:
+    name: integration (root, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Build (release)
+        id: build
+        timeout-minutes: 10
+        run: cargo build --locked --release
+
+      # Built as the runner user, run as root. `cargo test -- --ignored` would also start the
+      # benchmarks, which are ignored too.
+      - name: Root tests
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          cargo test --locked --no-run --message-format=json-render-diagnostics > "$RUNNER_TEMP/tests.json"
+          jq -r 'select(.reason == "compiler-artifact" and .profile.test) | .executable // empty' \
+            "$RUNNER_TEMP/tests.json" > "$RUNNER_TEMP/test-binaries"
+          test -s "$RUNNER_TEMP/test-binaries"
+          total=0
+          while IFS= read -r bin; do
+            list=$("$bin" --list --ignored --skip bench)
+            count=$(grep -c ': test$' <<< "$list" || true)
+            if [ "$count" -gt 0 ]; then
+              total=$((total + count))
+              sudo -E "$bin" --ignored --skip bench --test-threads=1 < /dev/null
+            fi
+          done < "$RUNNER_TEMP/test-binaries"
+          echo "ran $total root tests"
+          [ "$total" -gt 0 ] || echo "::warning::no root tests were found"
+
+      - name: Integration script
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 10
+        run: bash scripts/ci/integration.sh target/release/usb-android-tethering
+
+  linux:
+    name: lint · fuzz (linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Shellcheck
+        run: |
+          # Every tracked sh or bash script; shellcheck cannot read zsh (checked with zsh -n above).
+          git ls-files | while IFS= read -r file; do
+            if grep -qaE '^#!.*\b(ba)?sh\b' <<< "$(head -n 1 "$file" | tr -d '\0')"; then printf '%s\0' "$file"; fi
+          done > "$RUNNER_TEMP/scripts"
+          test -s "$RUNNER_TEMP/scripts"
+          xargs -0 shellcheck < "$RUNNER_TEMP/scripts"
+
+      # Downloaded and checked against a fixed hash rather than run through a third-party action.
+      - name: Actionlint
+        env:
+          VERSION: 1.7.12
+          SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          archive="$RUNNER_TEMP/actionlint.tar.gz"
+          curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$archive" \
+            "https://github.com/rhysd/actionlint/releases/download/v$VERSION/actionlint_${VERSION}_linux_amd64.tar.gz"
+          echo "$SHA256  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color
+
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: stable
+
+      - name: Fuzz the parsers (60 s)
+        timeout-minutes: 10
+        working-directory: fuzz
+        env:
+          RUSTFLAGS: "" # the harness includes parts of the program, so unused code is expected
+        run: cargo run --release --locked -- 60

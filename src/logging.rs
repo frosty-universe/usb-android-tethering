@@ -4,7 +4,7 @@
 use log::{Level, LevelFilter, Log, Metadata, Record};
 use std::borrow::Cow;
 use std::fs::{File, OpenOptions};
-use std::io::{IsTerminal, Write};
+use std::io::{ErrorKind, IsTerminal, Write};
 use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
@@ -25,9 +25,15 @@ struct Logger {
     rotate_error_reported: AtomicBool,
 }
 
-/// Keep one record per line and escape terminal control characters from phone-supplied text.
+/// Characters that drive a terminal, break a line or reorder the text around them.
+pub fn is_hostile(c: char) -> bool {
+    (c.is_control() && c != '\t')
+        || matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// Keep one record per line and escape hostile characters in phone-supplied text.
 fn sanitize(msg: &str) -> Cow<'_, str> {
-    if !msg.chars().any(|c| c.is_control() && c != '\t') {
+    if !msg.chars().any(is_hostile) {
         return Cow::Borrowed(msg);
     }
     let mut out = String::with_capacity(msg.len());
@@ -35,8 +41,7 @@ fn sanitize(msg: &str) -> Cow<'_, str> {
         match c {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
-            '\t' => out.push('\t'),
-            c if c.is_control() => out.push_str(&format!("\\u{{{:x}}}", c as u32)),
+            c if is_hostile(c) => out.push_str(&format!("\\u{{{:x}}}", c as u32)),
             c => out.push(c),
         }
     }
@@ -113,6 +118,26 @@ fn follow_rotation(old: &File, new: &File, stream: &impl AsFd) {
     }
 }
 
+impl Logger {
+    /// Puts a fresh file at the log's path, unless moving the old one away failed.
+    fn reopen(&self, g: &mut (File, PathBuf, u64), moved: std::io::Result<()>) {
+        // Reset either way: a failed rotation must not be retried on every line.
+        g.2 = 0;
+        match moved.and_then(|()| open_append(&g.1)) {
+            Ok(new) => {
+                follow_rotation(&g.0, &new, &std::io::stderr());
+                g.0 = new;
+                self.rotate_error_reported.store(false, Ordering::Relaxed);
+            }
+            // Logging goes on through the old handle.
+            Err(e) => warn_once(
+                &self.rotate_error_reported,
+                format_args!("cannot rotate or reopen log file {}: {e}", g.1.display()),
+            ),
+        }
+    }
+}
+
 impl Log for Logger {
     fn enabled(&self, m: &Metadata) -> bool {
         m.level() <= self.level && m.target().starts_with("usb_android_tethering")
@@ -151,6 +176,16 @@ impl Log for Logger {
             let line = format!("{ts} {lvl} {msg}\n");
             // A panic elsewhere must never silence (or crash) logging: ignore poisoning.
             let mut g = f.lock().unwrap_or_else(|e| e.into_inner());
+            // `rm` leaves us writing to an unlinked file. A syscall, so not for debug and trace lines.
+            if r.level() <= Level::Info
+                && g.0.metadata().is_ok_and(|m| m.is_file() && m.nlink() == 0)
+            {
+                self.reopen(&mut g, Ok(()));
+            }
+            // A full disk can cut a line short: do not glue the next one to it.
+            if self.file_error_reported.load(Ordering::Relaxed) {
+                let _ = g.0.write_all(b"\n");
+            }
             if g.0.write_all(line.as_bytes()).is_ok() {
                 g.2 += line.len() as u64;
                 // Arm the once-only warning again, so a later failure is not silent.
@@ -166,26 +201,12 @@ impl Log for Logger {
             }
             // A device or pipe (`--log-file /dev/null`) must never be renamed.
             if g.2 > ROTATE_AT && g.0.metadata().is_ok_and(|m| m.is_file()) {
-                let path = g.1.clone();
-                let result =
-                    std::fs::rename(&path, rotated(&path)).and_then(|()| open_append(&path));
-                // Reset either way: a failed rotation must not be retried on every line.
-                g.2 = 0;
-                match result {
-                    Ok(new) => {
-                        follow_rotation(&g.0, &new, &std::io::stderr());
-                        g.0 = new;
-                        self.rotate_error_reported.store(false, Ordering::Relaxed);
-                    }
-                    // Logging goes on through the old handle; only the rotation was missed.
-                    Err(e) => warn_once(
-                        &self.rotate_error_reported,
-                        format_args!(
-                            "cannot rotate log file {}: {e} — it keeps growing",
-                            path.display()
-                        ),
-                    ),
-                }
+                let moved = match std::fs::rename(&g.1, rotated(&g.1)) {
+                    // Already moved away by someone else: just start a new file.
+                    Err(e) if e.kind() != ErrorKind::NotFound => Err(e),
+                    _ => Ok(()),
+                };
+                self.reopen(&mut g, moved);
             }
         }
     }
@@ -375,6 +396,48 @@ mod tests {
             "\\u{1b}[31mred",
             "no terminal escapes"
         );
+        assert_eq!(sanitize("a\u{202e}b\u{2066}c"), "a\\u{202e}b\\u{2066}c");
+        assert_eq!(sanitize("a\u{2028}b"), "a\\u{2028}b", "no forged line");
+        assert_eq!(sanitize("né 📱"), "né 📱");
+    }
+
+    #[test]
+    fn a_deleted_or_moved_log_file_is_recreated() {
+        let path = std::env::temp_dir().join(format!("uat-gone-{}.log", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let l = logger(
+            LevelFilter::Trace,
+            Some(Mutex::new((open_append(&path).unwrap(), path.clone(), 0))),
+        );
+        std::fs::remove_file(&path).unwrap();
+        l.log(&record!(Level::Info, "after rm"));
+        let body = std::fs::read_to_string(&path).unwrap();
+        assert!(body.ends_with("INFO  after rm\n"), "{body:?}");
+        // Moved by another tool: noticed when the size limit is reached.
+        std::fs::rename(&path, rotated(&path)).unwrap();
+        std::fs::rename(rotated(&path), path.with_extension("old")).unwrap();
+        l.file.as_ref().unwrap().lock().unwrap().2 = ROTATE_AT + 1;
+        l.log(&record!(Level::Info, "over"));
+        l.log(&record!(Level::Info, "new file"));
+        let body = std::fs::read_to_string(&path).unwrap();
+        assert!(body.ends_with("INFO  new file\n"), "{body:?}");
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("old"));
+    }
+
+    #[test]
+    fn a_line_after_a_failed_write_starts_on_its_own() {
+        let path = std::env::temp_dir().join(format!("uat-torn-{}.log", std::process::id()));
+        std::fs::write(&path, b"cut sho").unwrap();
+        let l = logger(
+            LevelFilter::Trace,
+            Some(Mutex::new((open_append(&path).unwrap(), path.clone(), 7))),
+        );
+        l.file_error_reported.store(true, Ordering::Relaxed);
+        l.log(&record!(Level::Info, "back"));
+        let body = std::fs::read_to_string(&path).unwrap();
+        assert!(body.starts_with("cut sho\n2"), "{body:?}");
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

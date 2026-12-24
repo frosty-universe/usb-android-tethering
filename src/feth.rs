@@ -572,3 +572,301 @@ mod tests {
         assert!(set_ifname(&mut ifr, &too_long).is_err());
     }
 }
+
+/// Drives the real kernel interfaces: `sudo cargo test feth::macos_tests -- --ignored`.
+#[cfg(all(test, target_os = "macos"))]
+mod macos_tests {
+    use super::*;
+    use crate::net::{self, BROADCAST, ETHERTYPE_ARP, ETHERTYPE_IPV4};
+    use std::mem::ManuallyDrop;
+    use std::net::Ipv4Addr;
+    use std::sync::mpsc::{self, RecvTimeoutError};
+    use std::sync::{Mutex, PoisonError};
+    use std::time::Duration;
+
+    const MAC: [u8; 6] = [0x02, 0, 0x5e, 0x10, 0, 0x01];
+    const PHONE: [u8; 6] = [0x02, 0, 0x5e, 0x10, 0, 0x02];
+    const HOST_IP: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 1);
+    const PHONE_IP: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 2);
+    const MTU: u16 = 1400;
+    const READ_LIMIT: Duration = Duration::from_secs(10);
+
+    /// Runs `body` alone (the interface names are fixed) and fails it rather than hanging CI.
+    fn guarded(body: fn()) {
+        static LOCK: Mutex<()> = Mutex::new(());
+        let _lock = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        let (done, finished) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            body();
+            let _ = done.send(());
+        });
+        match finished.recv_timeout(Duration::from_secs(60)) {
+            Err(RecvTimeoutError::Timeout) => {
+                remove_stale();
+                panic!("test exceeded its time limit");
+            }
+            _ => {
+                if let Err(panic) = worker.join() {
+                    std::panic::resume_unwind(panic);
+                }
+            }
+        }
+    }
+
+    fn create() -> Feth {
+        Feth::create(MAC, MTU).expect("create feth pair (are the tests running as root?)")
+    }
+
+    fn show(name: &str) -> String {
+        let out = Command::new("/sbin/ifconfig").arg(name).output().unwrap();
+        assert!(out.status.success(), "ifconfig {name} failed");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    fn is_up(name: &str) -> bool {
+        let text = show(name);
+        let flags = text.split(['<', '>']).nth(1).unwrap_or_default();
+        flags.split(',').any(|f| f == "UP")
+    }
+
+    fn assert_gone() {
+        for name in [host_name(), peer_name()] {
+            // The kernel may finish detaching after ifconfig has returned.
+            let gone = (0..50).any(|_| {
+                let gone = !exists(&name);
+                if !gone {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                gone
+            });
+            assert!(gone, "{name} still exists");
+        }
+    }
+
+    /// A second BPF descriptor on `name`. Never dropped as a `Feth`, which would destroy it.
+    fn tap(name: String) -> ManuallyDrop<Feth> {
+        let (wake_r, wake_w) = pipe().unwrap();
+        let mut t = ManuallyDrop::new(Feth {
+            host: name.clone(),
+            peer: name,
+            bpf: None,
+            buf_len: 0,
+            wake_r,
+            wake_w,
+        });
+        t.open_bpf().unwrap();
+        t
+    }
+
+    /// Reads until `want` accepts a frame, showing it every frame up to the end of that batch.
+    fn read_until(f: &Feth, what: &str, mut want: impl FnMut(&[u8]) -> bool) {
+        let (done, finished) = mpsc::channel::<()>();
+        std::thread::scope(|s| {
+            s.spawn(move || {
+                if finished.recv_timeout(READ_LIMIT) == Err(RecvTimeoutError::Timeout) {
+                    f.interrupt();
+                }
+            });
+            let mut buf = vec![0; f.read_buf_len()];
+            let mut frames = Vec::new();
+            let mut found = false;
+            while !found {
+                let open = f.read_batch(&mut buf, &mut frames).unwrap();
+                assert!(open, "timed out waiting for {what}");
+                for r in &frames {
+                    found |= want(&buf[r.clone()]);
+                }
+            }
+            drop(done);
+        });
+    }
+
+    fn arp(op: u8, dst: [u8; 6], src: [u8; 6], from: Ipv4Addr, to: Ipv4Addr) -> Vec<u8> {
+        let mut p = vec![0, 1, 8, 0, 6, 4, 0, op];
+        p.extend_from_slice(&src);
+        p.extend_from_slice(&from.octets());
+        p.extend_from_slice(&if op == 1 { [0; 6] } else { dst });
+        p.extend_from_slice(&to.octets());
+        net::eth_frame(dst, src, ETHERTYPE_ARP, &p)
+    }
+
+    fn is_arp_request_for_phone(f: &[u8]) -> bool {
+        net::parse_eth(f).is_some_and(|e| {
+            e.ethertype == ETHERTYPE_ARP
+                && e.payload.get(6..8) == Some(&[0, 1])
+                && e.payload.get(24..28) == Some(&PHONE_IP.octets())
+        })
+    }
+
+    struct Ping(std::process::Child);
+
+    impl Ping {
+        fn start() -> Self {
+            let child = Command::new("/sbin/ping")
+                .args(["-c", "10", "-t", "15", &PHONE_IP.to_string()])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn();
+            Ping(child.expect("run ping"))
+        }
+    }
+
+    impl Drop for Ping {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    fn address_host(f: &Feth) {
+        let ip = HOST_IP.to_string();
+        ifconfig(&[&f.host, "inet", &ip, "netmask", "255.255.255.0", "up"]).unwrap();
+    }
+
+    #[test]
+    #[ignore = "needs root on macOS"]
+    fn create_sets_mac_mtu_and_leaves_the_host_down() {
+        guarded(|| {
+            let f = create();
+            let host = show(&host_name());
+            assert!(host.contains("ether 02:00:5e:10:00:01"), "{host}");
+            assert!(host.contains("mtu 1400"), "{host}");
+            let peer = show(&peer_name());
+            assert!(peer.contains("mtu 1400"), "{peer}");
+            assert!(is_up(&peer_name()), "{peer}");
+            assert!(!is_up(&host_name()), "host must stay down: {host}");
+            f.bring_up().unwrap();
+            assert!(is_up(&host_name()));
+            f.bounce().unwrap();
+            assert!(is_up(&host_name()));
+        });
+    }
+
+    #[test]
+    #[ignore = "needs root on macOS"]
+    fn injected_frames_are_received_by_the_host_side() {
+        guarded(|| {
+            let f = create();
+            f.bring_up().unwrap();
+            // It ignores sent frames, so whatever it reads arrived on the interface.
+            let host = tap(host_name());
+            let udp = net::udp_ipv4(PHONE_IP, HOST_IP, 40000, 40001, b"from the phone");
+            for frame in [
+                arp(1, BROADCAST, PHONE, PHONE_IP, HOST_IP),
+                net::eth_frame(MAC, PHONE, ETHERTYPE_IPV4, &udp),
+            ] {
+                f.inject(&frame).unwrap();
+                read_until(&host, "the injected frame", |got| got == frame);
+            }
+        });
+    }
+
+    #[test]
+    #[ignore = "needs root on macOS"]
+    fn macos_resolves_and_pings_the_phone_through_the_pair() {
+        guarded(|| {
+            let f = create();
+            address_host(&f);
+            let _ping = Ping::start();
+            read_until(&f, "an ARP request", is_arp_request_for_phone);
+            f.inject(&arp(2, MAC, PHONE, PHONE_IP, HOST_IP)).unwrap();
+            // Only an accepted ARP reply makes macOS address the echo request to the phone.
+            read_until(&f, "an ICMP echo request", |got| {
+                net::parse_eth(got).is_some_and(|e| {
+                    e.ethertype == ETHERTYPE_IPV4
+                        && e.dst == PHONE
+                        && e.payload.get(9) == Some(&1)
+                        && e.payload.get(16..20) == Some(&PHONE_IP.octets())
+                })
+            });
+        });
+    }
+
+    #[test]
+    #[ignore = "needs root on macOS"]
+    fn kernel_filter_drops_ipv6() {
+        guarded(|| {
+            let f = create();
+            f.bring_up().unwrap();
+            let host = tap(host_name());
+            let all = tap(peer_name());
+            let accept = [BpfInsn {
+                code: 0x06,
+                jt: 0,
+                jf: 0,
+                k: u32::MAX,
+            }];
+            let prog = BpfProgram {
+                len: 1,
+                insns: accept.as_ptr(),
+            };
+            assert_eq!(unsafe { libc::ioctl(all.fd(), libc::BIOCSETF, &prog) }, 0);
+
+            let mut header = [0; 40];
+            (header[0], header[6], header[7]) = (0x60, 59, 1);
+            let v6 = net::eth_frame([0x33, 0x33, 0, 0, 0, 1], MAC, 0x86dd, &header);
+            let marker = arp(1, BROADCAST, MAC, HOST_IP, PHONE_IP);
+            host.inject(&v6).unwrap();
+            host.inject(&marker).unwrap();
+            // The control proves the IPv6 frame reached the peer at all.
+            read_until(&all, "the IPv6 frame", |got| got == v6);
+            // Frames stay in order, so the IPv6 one would show up before the marker.
+            read_until(&f, "the ARP marker", |got| {
+                let kind = net::parse_eth(got).map(|e| e.ethertype);
+                assert!(matches!(kind, Some(ETHERTYPE_IPV4 | ETHERTYPE_ARP)));
+                got == marker
+            });
+        });
+    }
+
+    #[test]
+    #[ignore = "needs root on macOS"]
+    fn interrupt_ends_a_blocked_read() {
+        guarded(|| {
+            let f = create(); // host side down: there is no traffic to return instead
+            let mut buf = vec![0; f.read_buf_len()];
+            let mut frames = Vec::new();
+            for _ in 0..2 {
+                // Taken before the sleeper starts, so a slow scheduler cannot shorten the wait.
+                let start = std::time::Instant::now();
+                std::thread::scope(|s| {
+                    s.spawn(|| {
+                        std::thread::sleep(Duration::from_millis(300));
+                        f.interrupt();
+                    });
+                    while f.read_batch(&mut buf, &mut frames).unwrap() {}
+                    // The second pass also catches a wake byte left undrained by the first.
+                    assert!(start.elapsed() >= Duration::from_millis(250));
+                });
+            }
+        });
+    }
+
+    #[test]
+    #[ignore = "needs root on macOS"]
+    fn drop_destroys_both_interfaces() {
+        guarded(|| {
+            let f = create();
+            assert!(exists(&host_name()) && exists(&peer_name()));
+            drop(f);
+            assert_gone();
+        });
+    }
+
+    #[test]
+    #[ignore = "needs root on macOS"]
+    fn remove_stale_cleans_a_leftover_pair() {
+        guarded(|| {
+            remove_stale();
+            assert_gone();
+            // What a killed process leaves behind.
+            let (host, peer) = (host_name(), peer_name());
+            ifconfig(&[&host, "create"]).unwrap();
+            ifconfig(&[&peer, "create"]).unwrap();
+            ifconfig(&[&host, "peer", &peer]).unwrap();
+            assert!(remove_stale());
+            assert_gone();
+            assert!(!remove_stale());
+        });
+    }
+}

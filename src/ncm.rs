@@ -35,6 +35,7 @@ pub struct Params {
     /// Largest NTB the phone accepts from us.
     pub out_max: usize,
     /// Datagram placement: its offset % out_divisor == out_remainder.
+    /// Both this and `out_ndp_align` must be powers of two: the packer masks with them.
     pub out_divisor: usize,
     pub out_remainder: usize,
     /// NDP16 alignment in NTBs we send.
@@ -119,11 +120,10 @@ impl Params {
         let (mut pos, mut n) = (NTH16_LEN, 0);
         for i in 0..count {
             let f = frame(i);
-            let start = pos
-                + (self.out_remainder + self.out_divisor - pos % self.out_divisor)
-                    % self.out_divisor;
+            // Both alignments are powers of two: mask instead of dividing.
+            let start = pos + (self.out_remainder.wrapping_sub(pos) & (self.out_divisor - 1));
             let end = start + f.len();
-            let ndp = end.next_multiple_of(self.out_ndp_align);
+            let ndp = (end + self.out_ndp_align - 1) & !(self.out_ndp_align - 1);
             let total = ndp + 8 + 4 * (n + 2); // NDP header + entries + terminator
             if n > 0 && (n == self.out_max_datagrams || total > soft) {
                 break;
@@ -245,6 +245,7 @@ pub fn setup(h: &DeviceHandle<GlobalContext>, ctrl_if: u8, out_mps: usize) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::hint::black_box;
 
     fn params() -> Params {
         Params {
@@ -554,5 +555,48 @@ mod tests {
         let mut total = 0;
         parse_ntb(&b, |f| total += f.len());
         assert!(total > 0 && total <= b.len(), "{total}");
+    }
+
+    /// Best of 7 runs, so scheduler noise does not count.
+    fn ns_per_frame(mut run: impl FnMut() -> usize) -> f64 {
+        (0..7)
+            .map(|_| {
+                let (t, mut frames) = (std::time::Instant::now(), 0);
+                for _ in 0..20_000 {
+                    frames += run();
+                }
+                t.elapsed().as_nanos() as f64 / frames as f64
+            })
+            .fold(f64::MAX, f64::min)
+    }
+
+    #[test]
+    #[ignore = "benchmark"]
+    fn bench_ncm() {
+        // 16 KiB blocks, as Android's f_ncm asks for.
+        let p = Params {
+            out_max_datagrams: MAX_DATAGRAMS,
+            ..params()
+        };
+        let mut out = vec![0u8; p.tx_buf_len()];
+        for size in [1514, 60] {
+            let frame = vec![0xa5u8; size];
+            let (n, used) = p.pack_with(MAX_DATAGRAMS, |_| &frame, &mut out);
+            let pack = ns_per_frame(|| {
+                let f = black_box(frame.as_slice());
+                let r = black_box(&p).pack_with(black_box(MAX_DATAGRAMS), |_| f, &mut out);
+                black_box(&mut out);
+                r.1
+            });
+            let parse = ns_per_frame(|| {
+                let mut got = 0;
+                parse_ntb(black_box(&out[..n]), |f| {
+                    black_box(f);
+                    got += 1;
+                });
+                got
+            });
+            println!("ncm {size:>4} B x{used}: pack {pack:.2}, parse {parse:.2} ns/frame");
+        }
     }
 }
