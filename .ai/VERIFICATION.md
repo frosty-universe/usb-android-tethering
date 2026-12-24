@@ -1,4 +1,4 @@
-# Verification of the unreleased changes after 0.3.0, 2026-12-23
+# Verification of 0.3.0, 2026-12-24
 
 | Check | Result |
 |---|---|

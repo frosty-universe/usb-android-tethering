@@ -52,7 +52,7 @@ Start with `usb-android-tethering status`: when something needs doing, it prints
 | `allow USB debugging on the phone` | Tap **Allow** on the phone. |
 | Something is left over after a crash | `sudo usb-android-tethering cleanup` |
 
-Still stuck? Run `usb-android-tethering diagnose` (in versions after 0.3.0). It prints a privacy-safe report. Paste it into a [bug report](https://github.com/frosty-universe/usb-android-tethering/issues/new/choose) with the log from `/var/log/usb-android-tethering.log`. Remove serial numbers and IP addresses from the log first.
+Still stuck? Run `usb-android-tethering diagnose` (0.3.0 or later). It prints a privacy-safe report. Paste it into a [bug report](https://github.com/frosty-universe/usb-android-tethering/issues/new/choose) with the log from `/var/log/usb-android-tethering.log`. Remove serial numbers and IP addresses from the log first.
 
 ## Update and uninstall
 

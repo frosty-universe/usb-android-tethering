@@ -26,7 +26,7 @@ All were found by reading the code; "fixed" means fixed and covered by the check
 | P2 | Installer, benchmark, release and tap script defects | `a128f65` `805dafc` |
 | P3 | Website contrast, focus, narrow-screen and copy-button defects | `78bf99e` |
 
-## Second round (after 0.3.0)
+## Second round (also in 0.3.0)
 
 | Pri | Finding | Commit subject |
 |---|---|---|

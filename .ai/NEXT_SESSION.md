@@ -1,8 +1,8 @@
 # Next session
 
-**Done:** 0.3.0 is merged to `main` (`638899e`); its tag still has to be pushed by the owner. A second
-round (20 areas, `FINDINGS.md`) is on `claude/elegant-heisenberg-8j7ufc` under `[Unreleased]`.
-Install, crash cleanup, uninstall and the network code are now tested on real macOS in CI.
+**Done:** 0.3.0, two rounds of review and fixes (`FINDINGS.md`). Install, crash cleanup, uninstall and
+the network code are tested on real macOS in CI. Check that the `v0.3.0` tag and release exist, and
+that the Homebrew tap points at it.
 
 **Blocked:** hardware tests and performance numbers need a Mac and phones.
 
