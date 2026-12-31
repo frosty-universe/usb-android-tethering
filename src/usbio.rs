@@ -10,7 +10,7 @@
 
 use anyhow::{Result, bail};
 use rusb::ffi::{self, constants::*};
-use rusb::{GlobalContext, Hotplug, HotplugBuilder, UsbContext};
+use rusb::{DeviceHandle, GlobalContext, Hotplug, HotplugBuilder, UsbContext};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
@@ -121,6 +121,8 @@ pub fn change_count() -> u64 {
 
 type Fatal = Box<dyn Fn(&str) + Send + Sync>;
 type OnData = Box<dyn Fn(&[u8]) + Send + Sync>;
+/// Shared so that the handle cannot close while a ring or pool, even a leaked one, has transfers.
+type Handle = Arc<DeviceHandle<GlobalContext>>;
 /// Buffers are `Vec`, not `Box`: moving a `Box` re-asserts unique access and would
 /// invalidate the pointer libusb holds.
 type Transfers = (Vec<*mut ffi::libusb_transfer>, Vec<Vec<u8>>);
@@ -224,6 +226,7 @@ fn drain(ts: &[*mut ffi::libusb_transfer], inflight: &AtomicUsize) -> bool {
 }
 
 struct RxShared {
+    _handle: Handle,
     stopping: AtomicBool,
     inflight: AtomicUsize,
     on_data: OnData,
@@ -330,7 +333,7 @@ extern "system" fn rx_done(t: *mut ffi::libusb_transfer) {
 
 impl RxRing {
     pub fn start(
-        handle: *mut ffi::libusb_device_handle,
+        handle: Handle,
         ep: u8,
         count: usize,
         size: usize,
@@ -338,7 +341,9 @@ impl RxRing {
         on_fatal: impl Fn(&str) + Send + Sync + 'static,
     ) -> Result<Self> {
         require_events()?;
+        let raw = handle.as_raw();
         let shared = Arc::new(RxShared {
+            _handle: handle,
             stopping: AtomicBool::new(false),
             inflight: AtomicUsize::new(0),
             on_data: Box::new(on_data),
@@ -346,9 +351,9 @@ impl RxRing {
             barren: AtomicUsize::new(0),
         });
         let ud = Arc::as_ptr(&shared) as *mut c_void;
-        // SAFETY: the ring owns `shared` and the buffers; the caller keeps `handle` open for
-        // the ring's lifetime (captured by the callbacks, so a leak keeps it open too).
-        let (ts, bufs) = unsafe { alloc(handle, ep, count, size, RX_TIMEOUT_MS, rx_done, ud)? };
+        // SAFETY: the ring owns `shared` (and so the open handle) and the buffers; a leak
+        // keeps both alive.
+        let (ts, bufs) = unsafe { alloc(raw, ep, count, size, RX_TIMEOUT_MS, rx_done, ud)? };
         for (i, &t) in ts.iter().enumerate() {
             shared.inflight.fetch_add(1, Ordering::AcqRel);
             // SAFETY: fully filled in by `alloc` and submitted once.
@@ -384,6 +389,7 @@ impl Drop for RxRing {
 }
 
 struct TxShared {
+    _handle: Handle,
     stopping: AtomicBool,
     inflight: AtomicUsize,
     /// Preallocated to hold every transfer, so returning one neither blocks nor allocates.
@@ -445,7 +451,7 @@ fn wait_free(free: &Receiver<usize>, limit: Duration, alive: impl Fn() -> bool) 
 
 impl TxPool {
     pub fn new(
-        handle: *mut ffi::libusb_device_handle,
+        handle: Handle,
         ep: u8,
         count: usize,
         size: usize,
@@ -454,16 +460,18 @@ impl TxPool {
         require_events()?;
         check_geometry(count, size)?;
         let (tx, rx) = mpsc::sync_channel(count);
+        let raw = handle.as_raw();
         let shared = Arc::new(TxShared {
+            _handle: handle,
             stopping: AtomicBool::new(false),
             inflight: AtomicUsize::new(0),
             free: tx,
             on_fatal: Box::new(on_fatal),
         });
         let ud = Arc::as_ptr(&shared) as *mut c_void;
-        // SAFETY: the pool owns `shared` and the buffers; the caller keeps `handle` open for
-        // the pool's lifetime (captured by `on_fatal`, so a leak keeps it open too).
-        let (ts, bufs) = unsafe { alloc(handle, ep, count, size, 0, tx_done, ud)? };
+        // SAFETY: the pool owns `shared` (and so the open handle) and the buffers; a leak
+        // keeps both alive.
+        let (ts, bufs) = unsafe { alloc(raw, ep, count, size, 0, tx_done, ud)? };
         for &t in &ts {
             shared.give_back(t);
         }
