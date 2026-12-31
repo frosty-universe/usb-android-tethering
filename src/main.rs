@@ -49,6 +49,7 @@ use std::time::Duration;
         1    failed; the message says why (`run --once` and `probe`: no working link)\n  \
         2    invalid command line, or the --log-file cannot be opened\n  \
         130  forced to quit by a second Ctrl+C\n\n\
+        Not connecting? Start with `usb-android-tethering status`.\n\
         Reporting a problem? Run `usb-android-tethering diagnose` and paste its output."
 )]
 struct Cli {
@@ -158,8 +159,8 @@ fn running_advice(status: &serde_json::Value, service: bool, program: &str) -> S
     let pid = &status["pid"];
     if service {
         format!(
-            "the background service (pid {pid}) is already running; see `{program} status` \
-             (`sudo {program} uninstall` removes it)"
+            "the background service (pid {pid}) is already running; check it with `{program} status`. \
+             To use this command instead, first remove the service with `sudo {program} uninstall`"
         )
     } else {
         format!("already running (pid {pid}); stop it with Ctrl+C in its terminal first")

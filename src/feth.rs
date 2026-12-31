@@ -346,7 +346,9 @@ fn first_free_bpf<T>(mut open: impl FnMut(&str) -> io::Result<T>) -> Result<T> {
             Err(e) => return Err(e).with_context(|| format!("open {path}")),
         }
     }
-    bail!("every /dev/bpf device is busy")
+    bail!(
+        "every /dev/bpf device is busy; quit packet-capture or virtual-machine apps and try again"
+    )
 }
 
 /// Splits a BPF read into frames: `bpf_hdr { timeval32 tstamp; u32 caplen; u32 datalen; u16 hdrlen; }`

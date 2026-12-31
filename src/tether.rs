@@ -387,7 +387,7 @@ fn session(
             anyhow::ensure!(link.is_alive(), "phone disconnected during setup");
             anyhow::ensure!(
                 started.elapsed() < Duration::from_secs(40),
-                "macOS did not get an address from the phone"
+                "macOS did not get an address from the phone — turn USB tethering off and on, or replug the phone"
             );
             if last_kick.elapsed() >= Duration::from_secs(10) {
                 warn!("no address from the phone yet; restarting DHCP");

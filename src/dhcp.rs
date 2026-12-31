@@ -275,7 +275,7 @@ pub fn acquire(link: &Link, rx: &Receiver<Vec<u8>>) -> Result<Lease> {
 /// An unplug or stop must not be reported as a phone with tethering switched off.
 fn no_lease(link_alive: bool) -> &'static str {
     if link_alive {
-        "no DHCP lease from the phone (is USB tethering switched on?)"
+        "no DHCP lease from the phone — turn USB tethering off and on, or replug the phone"
     } else {
         "DHCP check interrupted: the phone disconnected or the driver is stopping"
     }

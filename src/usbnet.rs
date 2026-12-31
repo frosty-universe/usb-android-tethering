@@ -836,8 +836,8 @@ impl Hint {
                 brand,
                 adb_serial,
             } => format!(
-                "{brand} phone {vid:04x}:{pid:04x} is connected but USB tethering is off — turn it on in \
-                 Settings → Hotspot & tethering → USB tethering{}",
+                "{brand} phone {vid:04x}:{pid:04x} is connected but USB tethering is off — on the phone, \
+                 search Settings for \"USB tethering\" and turn it on{}",
                 if adb_serial.is_some() {
                     " (USB debugging is on: it is switched on automatically when adb is installed)"
                 } else {
