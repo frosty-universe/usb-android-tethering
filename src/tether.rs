@@ -365,9 +365,7 @@ fn session(
         if launchd::is_installed() {
             // Background mode keeps the service permanently, like a USB Ethernet adapter's,
             // so VPN clients already know it before the phone connects.
-            if !netservice::exists()? {
-                netservice::install(&nic.host, !opts.no_primary)?;
-            }
+            netservice::ensure(&nic.host, !opts.no_primary)?;
         } else {
             netservice::install(&nic.host, !opts.no_primary)?;
             service_created = true;
@@ -438,15 +436,15 @@ fn session(
             let mut recreated = false;
             if full {
                 last_net = Instant::now();
-                // Self-heal: someone deleted the service in System Settings while connected.
-                if matches!(netservice::exists(), Ok(false)) {
+                // Self-heal: the service was deleted, or the network location changed.
+                if matches!(netservice::configured(), Ok(false)) {
                     warn!(
-                        "network service \"{}\" disappeared; re-creating it",
+                        "network service \"{}\" disappeared; adding it again",
                         netservice::SERVICE_NAME
                     );
                     recreated = true;
-                    if let Err(e) = netservice::install(&nic.host, !opts.no_primary) {
-                        warn!("could not re-create the network service: {e:#}");
+                    if let Err(e) = netservice::ensure(&nic.host, !opts.no_primary) {
+                        warn!("could not restore the network service: {e:#}");
                     } else if !launchd::is_installed() {
                         service_created = true;
                     }
@@ -474,6 +472,8 @@ fn session(
                 } else if !recreated && kicks.due(Instant::now()) {
                     // Self-heal: the address was lost or degraded to link-local (e.g. a lease
                     // renewal failed while the phone was busy).
+                    // Without its interface no restart can help: start over.
+                    anyhow::ensure!(feth::exists(&nic.host), "{} was removed", nic.host);
                     warn!("lost the address from the phone; restarting DHCP");
                     if let Err(e) = nic.bounce() {
                         warn!("could not restart DHCP: {e:#}");
@@ -749,6 +749,12 @@ fn retry_delay(failures: u32) -> Duration {
     Duration::from_secs((2u64 << failures.saturating_sub(1).min(5)).min(60))
 }
 
+/// Which of `n` phones to try: the first, moving on while it keeps failing, so that one held by
+/// another program cannot shut out the rest.
+fn pick(n: usize, failures: u32) -> usize {
+    failures as usize % n.max(1)
+}
+
 /// Waits out `delay`, unless the USB change count has moved past `mark` or a stop was requested,
 /// possibly before `mark` was taken.
 fn pause(stop: &AtomicBool, mut mark: u64, delay: Duration) {
@@ -798,7 +804,7 @@ pub fn run(opts: &Options) -> bool {
             last_usb_error = None;
         }
         let found = match listed {
-            Ok(mut v) if !v.is_empty() => v.swap_remove(0),
+            Ok(mut v) if !v.is_empty() => v.swap_remove(pick(v.len(), failures)),
             Ok(_) => {
                 let raw = usbnet::hints();
                 let due = if opts.no_adb || opts.probe {
@@ -1097,6 +1103,17 @@ mod tests {
     }
 
     #[test]
+    fn unsent_switches_do_not_grow_the_stalled_backoff() {
+        let (mut p, mut now) = (AdbPolicy::default(), Instant::now());
+        for outcome in [NotReady, Unauthorized, NoAdb].repeat(4) {
+            p.record(S, Need::Stalled, outcome, now);
+            now = p.ready_at(S, Need::Stalled).unwrap();
+        }
+        p.record(S, Need::Stalled, Sent, now);
+        assert_eq!(p.ready_at(S, Need::Stalled), Some(now + secs(20)));
+    }
+
+    #[test]
     fn a_not_ready_phone_is_due_again_within_seconds() {
         let (mut p, now) = (AdbPolicy::default(), Instant::now());
         let (_, due) = pass(&mut p, off(), NotReady, now);
@@ -1181,6 +1198,12 @@ mod tests {
         let started = Instant::now();
         pause(&AtomicBool::new(true), usbio::change_count(), secs(5));
         assert!(started.elapsed() < secs(1));
+    }
+
+    #[test]
+    fn a_phone_that_keeps_failing_does_not_shut_out_another() {
+        assert_eq!([0, 1, 2, 3].map(|f| pick(2, f)), [0, 1, 0, 1]);
+        assert_eq!([0, 1, 7].map(|f| pick(1, f)), [0, 0, 0]);
     }
 
     #[test]
