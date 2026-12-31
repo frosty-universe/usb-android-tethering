@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0e1110" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f0f2ef" media="(prefers-color-scheme: light)">
+<title>Page not found - usb-android-tethering</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='24' height='24' rx='5.5' fill='%230e1110'/%3E%3Crect x='7' y='4' width='10' height='8' rx='2' stroke='%23e9ede9'/%3E%3Cpath d='M9.5 12v3h5v-3M12 15v5' stroke='%233ddc84'/%3E%3C/svg%3E">
+<style>
+  :root { --bg: #0e1110; --raised: #151918; --text: #e9ede9; --muted: #a5ada7; --accent: #3ddc84; --cable: #39413d; --line-strong: rgba(233,237,233,.3); }
+  @media (prefers-color-scheme: light) {
+    :root { --bg: #f0f2ef; --raised: #fafbf9; --text: #141816; --muted: #4d5650; --accent: #0a6a3b; --cable: #b9c0ba; --line-strong: rgba(20,24,22,.34); }
+  }
+  @font-face { font-family: "Tether Display"; src: url("/usb-android-tethering/fonts/display.woff2") format("woff2"); font-weight: 500; font-display: swap; }
+  @font-face { font-family: "Tether Fallback"; src: local("Helvetica Neue"), local("Arial"); size-adjust: 111%; }
+  *, *::before, *::after { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 1.0625rem/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+  header, main { width: min(640px, 100% - 40px); margin-inline: auto; }
+  h1, .brand { font-family: "Tether Display", "Tether Fallback", sans-serif; font-weight: 500; }
+  a { color: inherit; text-underline-offset: .2em; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 3px; }
+  .brand { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; margin-top: 10px; font-size: 1rem; text-decoration: none; }
+  .brand svg { width: 22px; height: 22px; }
+  main { padding: clamp(48px, 10vh, 96px) 0 64px; }
+  .art { display: block; width: 100%; max-width: 420px; height: auto; margin-bottom: 48px; }
+  h1 { margin: 0; font-size: clamp(2rem, 6vw, 3.25rem); line-height: 1.05; letter-spacing: -.035em; text-wrap: balance; }
+  p { margin: 16px 0 32px; max-width: 32em; color: var(--muted); }
+  nav { display: flex; flex-wrap: wrap; gap: 12px; }
+  nav a { display: inline-flex; align-items: center; min-height: 48px; padding: 0 20px; border: 1px solid var(--line-strong); border-radius: 6px; font-weight: 600; text-decoration: none; }
+  @media (hover: hover) { nav a:hover { border-color: var(--text); } }
+  nav .solid { background: var(--text); border-color: var(--text); color: var(--bg); }
+  @media (hover: hover) { nav .solid:hover { background: transparent; color: var(--text); } }
+</style>
+</head>
+<body>
+<header>
+  <a class="brand" href="/usb-android-tethering/">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="2" width="14" height="10" rx="2.5"/><path d="M9 12v4h6v-4M12 16v6" stroke="var(--accent)"/></svg>
+    usb-android-tethering
+  </a>
+</header>
+<main>
+  <svg class="art" viewBox="0 0 340 96" fill="none" aria-hidden="true">
+    <path d="M0 82h50c40 0 28-34 68-34h24" stroke="var(--cable)" stroke-width="8"/>
+    <path d="M140 42l10 2v8l-10 2z" fill="var(--cable)"/>
+    <rect x="150" y="36" width="30" height="24" rx="7" fill="var(--cable)" stroke="var(--line-strong)"/>
+    <rect x="178" y="41" width="12" height="14" rx="3" fill="var(--muted)"/>
+    <rect x="219.5" y="12.5" width="120" height="71" rx="10" fill="var(--raised)" stroke="var(--line-strong)"/>
+    <rect x="216" y="39" width="7" height="18" rx="3.5" fill="var(--bg)" stroke="var(--line-strong)"/>
+    <circle cx="244" cy="48" r="4.5" stroke="var(--muted)" stroke-width="1.5"/>
+    <text x="257" y="53" textLength="58" fill="var(--muted)" font-family="-apple-system,sans-serif" font-size="15">No page</text>
+  </svg>
+  <h1>Page not found</h1>
+  <p>Nothing is at this address. The link may be old or mistyped.</p>
+  <nav aria-label="Where to go">
+    <a class="solid" href="/usb-android-tethering/">Home page</a>
+    <a href="/usb-android-tethering/#install-box">How to install</a>
+    <a href="https://github.com/frosty-universe/usb-android-tethering">GitHub</a>
+  </nav>
+</main>
+</body>
+</html>

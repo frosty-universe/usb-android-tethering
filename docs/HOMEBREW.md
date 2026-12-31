@@ -32,8 +32,10 @@ The secret is not set yet, so the step logs a warning and skips; update the tap 
 
 ## Checking a formula by hand
 
+`--check` verifies only and writes nothing.
+
 ```sh
-TAP_DIR=/path/to/tap scripts/brew/update-tap.sh --check vX.Y.Z   # verify only, no writes
+TAP_DIR=/path/to/tap scripts/brew/update-tap.sh --check vX.Y.Z
 ruby -c /path/to/tap/Formula/usb-android-tethering.rb
 ```
 

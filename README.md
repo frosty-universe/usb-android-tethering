@@ -6,7 +6,7 @@ Android USB tethering for macOS 11 and later, on Apple silicon and Intel. The dr
 [![Release](https://img.shields.io/github/v/release/frosty-universe/usb-android-tethering?sort=semver)](https://github.com/frosty-universe/usb-android-tethering/releases/latest)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 
-[Website](https://frosty-universe.github.io/usb-android-tethering/) · [Get online](#get-online) · [Troubleshooting](#troubleshooting) · [FAQ](docs/FAQ.md) · [Wiki](https://github.com/frosty-universe/usb-android-tethering/wiki)
+[Website](https://frosty-universe.github.io/usb-android-tethering/) · [Get online](#get-online) · [Troubleshooting](#troubleshooting) · [Update and uninstall](#update-and-uninstall) · [FAQ](docs/FAQ.md) · [Wiki](https://github.com/frosty-universe/usb-android-tethering/wiki)
 
 ## Get online
 
@@ -35,7 +35,7 @@ This installs to `/Library/PrivilegedHelperTools`, which is not on your `PATH`. 
 usb-android-tethering status
 ```
 
-A line starting `Tether: online` means you are connected. The network is named **USB Android Tethering** in System Settings → Network. The background service starts at boot and reconnects when you replug.
+A line starting `Tether: online` means you are connected. The phone goes ahead of Wi-Fi, so the Mac uses its mobile data; `--no-primary` changes that. The network is named **USB Android Tethering** in System Settings → Network. The background service starts at boot and reconnects when you replug.
 
 ## Troubleshooting
 
@@ -59,10 +59,10 @@ Still stuck? Run `usb-android-tethering diagnose` (0.3.0 or later). It prints a 
 Update with `brew upgrade`, then run `sudo usb-android-tethering install` again: the service runs its own copy of the program. Without Homebrew, run the install script again.
 
 ```sh
-sudo usb-android-tethering uninstall --purge   # then, for Homebrew: brew uninstall usb-android-tethering
+sudo usb-android-tethering uninstall --purge
 ```
 
-This removes the service, the network entry and the installed program; `--purge` also deletes the logs.
+This removes the service, the network entry and the installed program; `--purge` also deletes the logs. With Homebrew, then run `brew uninstall usb-android-tethering`.
 
 ## Commands
 

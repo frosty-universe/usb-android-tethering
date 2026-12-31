@@ -14,3 +14,4 @@
 | 2026-12-23 | Root tests run in GitHub's macOS runners | The only real macOS available; the script refuses to run outside CI |
 | 2026-12-31 | Website: one accent colour that means "connected", self-hosted 11 KB font | Follows the two design skills the owner chose, except their Google Fonts links and serif/terracotta look: the page must load nothing from other servers |
 | 2026-12-23 | No new dependencies | None were needed |
+| 2026-12-31 | Website direction "Plugged in": one green line, honest test status, breakpoints in em | See `docs/ui-ux/DESIGN.md`. Three reviewers found the old page claimed more than the documentation supports |

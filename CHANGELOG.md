@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Error messages say what to do next: when tethering is off, when the phone gives no address, when every BPF device is busy, and when the background service is already running. `--help` points to `status`.
+- The website says that 0.3.0 has not been tried with a real phone, that the phone goes ahead of Wi-Fi, what runs as root, and how to update, remove and fix the tool. The comparison with TetherKit follows its current README. It no longer names phone brands nobody has tested. There is a page for broken links.
+- The README and Homebrew guide no longer put a comment after a command you copy.
+
 ## [0.3.0] - 2026-12-31
 
 Checked by unit tests, fuzzing of every parser that reads phone data, and install, crash and uninstall tests on real Intel and Apple silicon Macs. **This version has not been tried with a real phone yet.** If it misbehaves, please [report it](https://github.com/frosty-universe/usb-android-tethering/issues) and go back to v0.2.1.

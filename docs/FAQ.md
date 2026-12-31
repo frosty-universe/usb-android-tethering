@@ -50,7 +50,7 @@ With USB debugging on and `adb` installed (`brew install android-platform-tools`
 
 ## Can I use two phones at once?
 
-No. One session runs at a time, RNDIS phones first. A second phone is ignored until the first is unplugged.
+No. One session runs at a time, RNDIS phones first. A second phone is used only when the first is unplugged or keeps failing.
 
 ## Why are the interfaces always `feth7070` and `feth7071`?
 
