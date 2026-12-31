@@ -1,5 +1,7 @@
 # Website redesign report
 
+> **Later the same day** the site became light only, moved its styles and script into shared files, and gained a Persian page. The sizes, scores and dark theme below describe the version before that. Checks of the current version: three pages, 10 widths, normal and doubled text, light and dark system settings (120 combinations): no sideways scrolling, text contrast at least 6.2:1, no request to another server, no Content-Security-Policy violation, axe reports nothing. Chromium only. The Persian text has not been reviewed by a native editor.
+
 31 December 2026. Design guide: [DESIGN.md](DESIGN.md). Three reviewers (design research, user experience, front-end engineering) audited the old page separately, then reviewed the new one, then rechecked the fixes.
 
 ## What was wrong and what changed

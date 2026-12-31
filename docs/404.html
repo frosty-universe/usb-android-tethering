@@ -2,33 +2,37 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<meta name="color-scheme" content="dark light">
-<meta name="theme-color" content="#0e1110" media="(prefers-color-scheme: dark)">
-<meta name="theme-color" content="#f0f2ef" media="(prefers-color-scheme: light)">
-<title>Page not found - usb-android-tethering</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='24' height='24' rx='5.5' fill='%230e1110'/%3E%3Crect x='7' y='4' width='10' height='8' rx='2' stroke='%23e9ede9'/%3E%3Cpath d='M9.5 12v3h5v-3M12 15v5' stroke='%233ddc84'/%3E%3C/svg%3E">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#ffffff">
+<title>Page not found | صفحه پیدا نشد</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='24' height='24' rx='5.5' fill='%23e8f3ec'/%3E%3Crect x='7' y='4' width='10' height='8' rx='2' stroke='%23141816'/%3E%3Cpath d='M9.5 12v3h5v-3M12 15v5' stroke='%230a6a3b'/%3E%3C/svg%3E">
+<link rel="preload" href="/usb-android-tethering/fonts/vazirmatn.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/usb-android-tethering/fonts/display.woff2" as="font" type="font/woff2" crossorigin>
 <style>
-  :root { --bg: #0e1110; --raised: #151918; --text: #e9ede9; --muted: #a5ada7; --accent: #3ddc84; --cable: #39413d; --line-strong: rgba(233,237,233,.3); }
-  @media (prefers-color-scheme: light) {
-    :root { --bg: #f0f2ef; --raised: #fafbf9; --text: #141816; --muted: #4d5650; --accent: #0a6a3b; --cable: #b9c0ba; --line-strong: rgba(20,24,22,.34); }
-  }
+  :root { color-scheme: light; --bg: #fff; --raised: #fff; --text: #141816; --muted: #4d5650; --accent: #0a6a3b; --cable: #c3cac5; --line: #dfe4e0; --line-strong: #a9b1ab; }
   @font-face { font-family: "Tether Display"; src: url("/usb-android-tethering/fonts/display.woff2") format("woff2"); font-weight: 500; font-display: swap; }
   @font-face { font-family: "Tether Fallback"; src: local("Helvetica Neue"), local("Arial"); size-adjust: 111%; }
+  @font-face { font-family: "Vazirmatn"; src: url("/usb-android-tethering/fonts/vazirmatn.woff2") format("woff2"); font-weight: 400 700; font-display: swap; unicode-range: U+0020, U+00AB, U+00BB, U+0600-06FF, U+200C-200D; }
   *, *::before, *::after { box-sizing: border-box; }
   html { -webkit-text-size-adjust: 100%; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 1.0625rem/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; -webkit-font-smoothing: antialiased; }
   header, main { width: min(640px, 100% - 40px); margin-inline: auto; }
-  h1, .brand { font-family: "Tether Display", "Tether Fallback", sans-serif; font-weight: 500; }
+  h1, h2, .brand { font-family: "Tether Display", "Tether Fallback", sans-serif; font-weight: 500; }
   a { color: inherit; text-underline-offset: .2em; }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 3px; }
   .brand { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; margin-top: 10px; font-size: 1rem; text-decoration: none; }
   .brand svg { width: 22px; height: 22px; }
-  main { padding: clamp(48px, 10vh, 96px) 0 64px; }
-  .art { display: block; width: 100%; max-width: 420px; height: auto; margin-bottom: 48px; }
-  h1 { margin: 0; font-size: clamp(2rem, 6vw, 3.25rem); line-height: 1.05; letter-spacing: -.035em; text-wrap: balance; }
-  p { margin: 16px 0 32px; max-width: 32em; color: var(--muted); }
+  main { padding: clamp(32px, 6vh, 64px) 0 64px; }
+  .art { display: block; width: 100%; max-width: 420px; height: auto; margin-bottom: 40px; }
+  h1, h2 { margin: 0; font-size: clamp(1.75rem, 5vw, 2.5rem); line-height: 1.05; letter-spacing: -.035em; text-wrap: balance; }
+  p { margin: 16px 0 24px; max-width: 32em; color: var(--muted); }
+  [lang="fa"] { font-family: "Vazirmatn", -apple-system, Tahoma, sans-serif; line-height: 1.85; }
+  [lang="fa"] h1, [lang="fa"] h2 { font-family: inherit; font-weight: 700; letter-spacing: 0; line-height: 1.4; }
+  section + section { margin-top: 48px; padding-top: 48px; border-top: 1px solid var(--line); }
+  h1 + p, h2 + p { margin-top: 12px; }
   nav { display: flex; flex-wrap: wrap; gap: 12px; }
   nav a { display: inline-flex; align-items: center; min-height: 48px; padding: 0 20px; border: 1px solid var(--line-strong); border-radius: 6px; font-weight: 600; text-decoration: none; }
   @media (hover: hover) { nav a:hover { border-color: var(--text); } }
@@ -52,15 +56,24 @@
     <rect x="219.5" y="12.5" width="120" height="71" rx="10" fill="var(--raised)" stroke="var(--line-strong)"/>
     <rect x="216" y="39" width="7" height="18" rx="3.5" fill="var(--bg)" stroke="var(--line-strong)"/>
     <circle cx="244" cy="48" r="4.5" stroke="var(--muted)" stroke-width="1.5"/>
-    <text x="257" y="53" textLength="58" fill="var(--muted)" font-family="-apple-system,sans-serif" font-size="15">No page</text>
+    <text x="257" y="53" fill="var(--muted)" font-family="-apple-system,sans-serif" font-size="15">404</text>
   </svg>
-  <h1>Page not found</h1>
-  <p>Nothing is at this address. The link may be old or mistyped.</p>
-  <nav aria-label="Where to go">
-    <a class="solid" href="/usb-android-tethering/">Home page</a>
-    <a href="/usb-android-tethering/#install-box">How to install</a>
-    <a href="https://github.com/frosty-universe/usb-android-tethering">GitHub</a>
-  </nav>
+  <section lang="fa" dir="rtl" aria-labelledby="fa">
+    <h1 id="fa">صفحه پیدا نشد</h1>
+    <p>چیزی در این نشانی نیست. شاید پیوند قدیمی است یا اشتباه نوشته شده.</p>
+    <nav aria-label="رفتن به">
+      <a class="solid" href="/usb-android-tethering/fa/">صفحهٔ اصلی</a>
+      <a href="/usb-android-tethering/fa/#help">راهنما</a>
+    </nav>
+  </section>
+  <section aria-labelledby="en">
+    <h2 id="en">Page not found</h2>
+    <p>Nothing is at this address. The link may be old or mistyped.</p>
+    <nav aria-label="Where to go">
+      <a class="solid" href="/usb-android-tethering/">Home page</a>
+      <a href="/usb-android-tethering/#help">Help</a>
+    </nav>
+  </section>
 </main>
 </body>
 </html>

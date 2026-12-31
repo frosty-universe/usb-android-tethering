@@ -1,5 +1,7 @@
 display.woff2 ("Tether Display") is a Latin subset of Mona Sans at width 115, weight 500, renamed as its licence requires.
+vazirmatn.woff2 is a Persian subset of Vazirmatn 33.0.3 (weights 400 to 700).
 
+Copyright 2015 The Vazirmatn Project Authors (https://github.com/rastikerdar/vazirmatn)
 Copyright 2022 The Mona Sans Project Authors (https://github.com/github/mona-sans), with Reserved Font Name "Mona"
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.

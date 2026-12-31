@@ -1,6 +1,6 @@
 # Website design
 
-For anyone editing [`docs/index.html`](../index.html), [`docs/404.html`](../404.html) or `scripts/og-image.html`. How it was checked, with scores and sources: [REPORT.md](REPORT.md).
+For anyone editing [`docs/index.html`](../index.html) (English), [`docs/fa/index.html`](../fa/index.html) (Persian), their shared [`site.css`](../site.css) and [`site.js`](../site.js), [`docs/404.html`](../404.html) or the preview images in `scripts/`. How it was checked, with scores and sources: [REPORT.md](REPORT.md).
 
 ## Direction: "Plugged in"
 
@@ -12,30 +12,45 @@ Two other directions were rejected: a page that looks like macOS network setting
 
 ## Tokens
 
-They are CSS variables at the top of the page. The 404 page and preview image repeat the values they need.
+They are CSS variables at the top of `site.css`. The 404 page and preview images repeat the values they need. **The site is light only**, also when the reader's system is dark.
 
-| Token | Dark | Light | Use |
-|---|---|---|---|
-| `--bg` | `#0e1110` | `#f0f2ef` | Page |
-| `--raised` | `#151918` | `#fafbf9` | Surfaces in the drawing |
-| `--term` | `#090b0a` | `#141816` | Commands and output; dark in both themes |
-| `--text` | `#e9ede9` | `#141816` | Text |
-| `--muted` | `#a5ada7` | `#4d5650` | Secondary text, at least 4.5:1 |
-| `--accent` | `#3ddc84` | `#0a6a3b` | Connected |
-| `--cable` | `#39413d` | `#b9c0ba` | Cable jacket, plugs |
+| Token | Value | Use |
+|---|---|---|
+| `--bg`, `--raised` | `#fff` | Page, surfaces in the drawing |
+| `--soft` | `#f4f7f4` | Commands and example output |
+| `--tint` | `#f0f7f2` | This tool's column in tables |
+| `--text` | `#141816` | Text, solid buttons |
+| `--muted` | `#4d5650` | Secondary text, at least 4.5:1 |
+| `--accent` | `#0a6a3b` | Connected |
+| `--cable` | `#c3cac5` | Cable jacket, plugs |
+| `--line`, `--line-strong` | `#dfe4e0`, `#a9b1ab` | Borders |
 
-- **Type:** "Tether Display" (an 11 KB subset of Mona Sans, weight 500, licence in `docs/fonts/OFL.txt`) for `h1`, `h2`, step numbers and the brand. The system font for everything else. All sizes are in `rem`.
+- **Type:** "Tether Display" (an 11 KB subset of Mona Sans, weight 500, licence in `docs/fonts/OFL.txt`) for `h1`, `h2`, step numbers and the brand. The system font for everything else. Persian uses Vazirmatn (a 21 KB subset without Latin letters). All sizes are in `rem`.
 - **Spacing:** 8, 12, 16, 24, 32, 48, 64 px (`--s1` to `--s7`); `--section` between sections. **Corners:** 6 px controls, 10 px surfaces.
 - **Motion:** the cable is drawn once in 0.7 s, then the switch and "Connected" appear. Hover and disclosure take 0.16 s. With reduced motion the page is still.
 
 ## Rules
 
 - Nothing is loaded from another server. No framework. JavaScript only copies commands; without it the copy buttons are hidden and everything else works.
+- A Content-Security-Policy in each page allows only this site's own files, so no inline scripts or `style` attributes (the 404 page has no script and keeps its styles inline).
 - Every statement needs a source in the README, `docs/`, `SECURITY.md` or the code. The page says what has not been tested.
 - Breakpoints are in `em`, so large text gets the narrow layout. Hover styles sit inside `@media (hover: hover)`.
 - Tables fit a phone without sideways scrolling, this tool's column first.
 - The FAQ text and the `FAQPage` data in the head must match word for word.
 - When a phone test of the current version is recorded, update the note under the command, the TetherKit table, the README and `COMPATIBILITY.md` together.
+
+## Persian
+
+- It is written for readers in Iran, not translated word for word. Change both pages when a fact changes.
+- Use the words people search for: «تترینگ», «اینترنت گوشی», «حجم بسته», «سوالات متداول». The phone setting is «اشتراک‌گذاری اینترنت با USB», as in Android's own Persian translation; other makers may name it differently.
+- Persian digits in sentences and steps; Latin digits in versions, commands and macOS numbers.
+- Never use letter spacing: it pulls joined letters apart. Use logical CSS properties (`inline-start`, not `left`).
+- Commands stay left to right (`code` does this); wrap English phrases in `<bdi>`.
+- The drawing is mirrored so that the cable follows the reading direction. Its text is placed separately.
+
+## Screenshots
+
+One per page, in `docs/screenshots/`, 1280×800 at double resolution: `home-fa.png`, `home-en.png`, `404.png`. Replace them when the first screen changes. Never combine several pages in one image.
 
 ## Where things are
 

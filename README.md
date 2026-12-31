@@ -6,7 +6,9 @@ Android USB tethering for macOS 11 and later, on Apple silicon and Intel. The dr
 [![Release](https://img.shields.io/github/v/release/frosty-universe/usb-android-tethering?sort=semver)](https://github.com/frosty-universe/usb-android-tethering/releases/latest)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 
-[Website](https://frosty-universe.github.io/usb-android-tethering/) · [Get online](#get-online) · [Troubleshooting](#troubleshooting) · [Update and uninstall](#update-and-uninstall) · [FAQ](docs/FAQ.md) · [Wiki](https://github.com/frosty-universe/usb-android-tethering/wiki)
+[Website](https://frosty-universe.github.io/usb-android-tethering/) · [فارسی](README.fa.md) · [Get online](#get-online) · [Troubleshooting](#troubleshooting) · [Update and uninstall](#update-and-uninstall) · [FAQ](docs/FAQ.md) · [Wiki](https://github.com/frosty-universe/usb-android-tethering/wiki)
+
+[![The website: the install command beside a phone connected to a Mac](docs/screenshots/home-en.png)](https://frosty-universe.github.io/usb-android-tethering/)
 
 ## Get online
 

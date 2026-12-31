@@ -1,9 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
   <url>
     <loc>https://frosty-universe.github.io/usb-android-tethering/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://frosty-universe.github.io/usb-android-tethering/"/>
+    <xhtml:link rel="alternate" hreflang="fa" href="https://frosty-universe.github.io/usb-android-tethering/fa/"/>
     <lastmod>2026-12-31</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>1.0</priority>
+  </url>
+  <url>
+    <loc>https://frosty-universe.github.io/usb-android-tethering/fa/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://frosty-universe.github.io/usb-android-tethering/"/>
+    <xhtml:link rel="alternate" hreflang="fa" href="https://frosty-universe.github.io/usb-android-tethering/fa/"/>
+    <lastmod>2026-12-31</lastmod>
   </url>
 </urlset>

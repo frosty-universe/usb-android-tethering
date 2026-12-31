@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; font-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>اتصال اینترنت گوشی اندروید به مک با کابل USB | تترینگ مک</title>
+<meta name="description" content="اینترنت گوشی اندروید را با کابل USB روی مک بیاورید. برنامهٔ رایگان و متن‌باز تترینگ برای macOS 11 و بالاتر، اپل سیلیکون و اینتل. بدون افزونهٔ کرنل و قابل استفاده با VPN.">
+<meta name="keywords" content="اتصال اینترنت گوشی به مک, تترینگ مک, تترینگ USB, اینترنت گوشی روی مک بوک, اتصال اندروید به مک, اشتراک‌گذاری اینترنت با USB, جایگزین HoRNDIS, usb tethering mac">
+<link rel="canonical" href="https://frosty-universe.github.io/usb-android-tethering/fa/">
+<link rel="alternate" hreflang="en" href="https://frosty-universe.github.io/usb-android-tethering/">
+<link rel="alternate" hreflang="fa" href="https://frosty-universe.github.io/usb-android-tethering/fa/">
+<link rel="alternate" hreflang="x-default" href="https://frosty-universe.github.io/usb-android-tethering/">
+<meta name="robots" content="index, follow">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#ffffff">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='24' height='24' rx='5.5' fill='%23e8f3ec'/%3E%3Crect x='7' y='4' width='10' height='8' rx='2' stroke='%23141816'/%3E%3Cpath d='M9.5 12v3h5v-3M12 15v5' stroke='%230a6a3b'/%3E%3C/svg%3E">
+<link rel="preload" href="../fonts/vazirmatn.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../site.css">
+<script src="../site.js"></script>
+
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="usb-android-tethering">
+<meta property="og:locale" content="fa_IR">
+<meta property="og:locale:alternate" content="en_US">
+<meta property="og:title" content="اینترنت گوشی اندروید، با کابل روی مک">
+<meta property="og:description" content="تترینگ USB اندروید برای مک. رایگان و متن‌باز، بدون افزونهٔ کرنل.">
+<meta property="og:url" content="https://frosty-universe.github.io/usb-android-tethering/fa/">
+<meta property="og:image" content="https://frosty-universe.github.io/usb-android-tethering/og-image-fa.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="usb-android-tethering: اتصال اینترنت گوشی اندروید به مک با کابل USB">
+<meta name="twitter:card" content="summary_large_image">
+
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@type": "SoftwareApplication",
+ "name": "usb-android-tethering",
+ "alternateName": "تترینگ USB اندروید برای مک",
+ "description": "درایور تترینگ USB اندروید برای macOS 11 و بالاتر، روی مک‌های اپل سیلیکون و اینتل، بدون افزونهٔ کرنل. مک گوشی را به‌صورت شبکهٔ کابلی می‌بیند.",
+ "inLanguage": "fa",
+ "applicationCategory": "UtilitiesApplication",
+ "applicationSubCategory": "Networking",
+ "operatingSystem": "macOS",
+ "softwareVersion": "0.3.0",
+ "license": "https://opensource.org/licenses/MIT",
+ "isAccessibleForFree": true,
+ "offers": {
+  "@type": "Offer",
+  "price": "0",
+  "priceCurrency": "USD"
+ },
+ "downloadUrl": "https://github.com/frosty-universe/homebrew-usb-android-tethering",
+ "installUrl": "https://raw.githubusercontent.com/frosty-universe/usb-android-tethering/main/install.sh",
+ "codeRepository": "https://github.com/frosty-universe/usb-android-tethering",
+ "programmingLanguage": "Rust",
+ "url": "https://frosty-universe.github.io/usb-android-tethering/fa/",
+ "image": "https://frosty-universe.github.io/usb-android-tethering/og-image-fa.png"
+}
+</script>
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@type": "FAQPage",
+ "inLanguage": "fa",
+ "mainEntity": [
+  {
+   "@type": "Question",
+   "name": "اینترنت گوشی اندروید را چطور با کابل به مک وصل کنم؟",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "برنامه را روی مک نصب کنید، گوشی را با کابل USB وصل کنید و در تنظیمات گوشی «اشتراک‌گذاری اینترنت با USB» را روشن کنید. مک خودش وصل می‌شود."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "با VPN کار می‌کند؟",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "بله. مک گوشی را یک شبکهٔ اترنت می‌بیند، پس VPN مثل هر شبکهٔ کابلی روی آن اجرا می‌شود. اگر VPN را پیش از وصل کردن گوشی روشن کرده‌اید، یک بار قطع و وصلش کنید."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "از حجم بستهٔ اینترنت گوشی کم می‌شود؟",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "بله. تا وقتی گوشی وصل است، مک از اینترنت همراه گوشی استفاده می‌کند. دانلودها و به‌روزرسانی‌های مک هم از همان بسته کم می‌شوند."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "HoRNDIS روی مک‌های اپل سیلیکون کار می‌کند؟",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "نه. HoRNDIS افزونهٔ کرنل است و روی macOS جدید اجرا نمی‌شود. این برنامه همان کار را بدون افزونهٔ کرنل انجام می‌دهد."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "باید USB debugging را روشن کنم یا adb نصب کنم؟",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "نه. کافی است تترینگ USB را خودتان روشن کنید. اگر USB debugging روشن و adb نصب باشد، برنامه می‌تواند در اندروید ۹ و بالاتر تترینگ را خودکار روشن کند."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "رایگان است؟",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "بله. این برنامه رایگان و متن‌باز است. نسخهٔ پولی، ثبت‌نام و ارسال اطلاعات کاربر ندارد."
+   }
+  }
+ ]
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">رفتن به محتوای اصلی</a>
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="#main" aria-label="usb-android-tethering، بالای صفحه">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="2" width="14" height="10" rx="2.5"/><path d="M9 12v4h6v-4M12 16v6" stroke="var(--accent)"/></svg>
+      <bdi dir="ltr">usb-android-tethering</bdi>
+    </a>
+    <nav aria-label="منوی اصلی">
+      <a class="opt" href="#install-box">نصب</a>
+      <a href="#help">راهنما</a>
+      <a class="more" href="#security">امنیت</a>
+      <a class="more" href="#faq">سوالات متداول</a>
+      <a class="more" href="https://github.com/frosty-universe/usb-android-tethering">گیت‌هاب</a>
+      <a href="../" lang="en" hreflang="en" dir="ltr">English</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <div class="hero wrap">
+    <div>
+      <h1>اینترنت گوشی اندروید، با کابل روی مک</h1>
+      <p class="lead">گوشی را با کابل USB به مک وصل کنید، تترینگ را روشن کنید و آنلاین شوید. رایگان و متن‌باز، بدون افزونهٔ کرنل. VPN هم روی آن کار می‌کند.</p>
+      <div class="install" id="install-box">
+        <p class="small onphone">با گوشی این صفحه را می‌بینید؟ برای نصب، همین صفحه را در مک باز کنید.</p>
+        <div class="cmd" id="install-brew" role="group" aria-label="نصب با Homebrew">
+          <code id="brew-cmd">brew install frosty-universe/usb-android-tethering/usb-android-tethering &amp;&amp; sudo usb-android-tethering install</code>
+          <button class="copy" type="button" data-copy="brew-cmd" aria-label="کپی دستور نصب با Homebrew">کپی</button>
+        </div>
+        <p class="small">برای macOS 11 و بالاتر، روی مک‌های اپل سیلیکون و اینتل. به <a href="https://brew.sh">Homebrew</a> نیاز دارد. برنامه روی مک خودتان ساخته می‌شود و بعد رمز عبور مک را می‌پرسد تا <a href="#security">سرویسی با دسترسی root</a> نصب کند.</p>
+        <details class="alt">
+          <summary>Homebrew ندارید؟ با اسکریپت نصب کنید</summary>
+          <div class="cmd" role="group" aria-label="نصب با اسکریپت">
+            <code id="install-cmd">curl -fsSL https://raw.githubusercontent.com/frosty-universe/usb-android-tethering/main/install.sh | sh</code>
+            <button class="copy" type="button" data-copy="install-cmd" aria-label="کپی دستور نصب با اسکریپت">کپی</button>
+          </div>
+          <p class="small">به Rust نسخهٔ 1.88 یا جدیدتر و ابزار خط فرمان Xcode نیاز دارد. در این روش، دستور به <code>PATH</code> اضافه نمی‌شود و باید آن را با مسیر کامل اجرا کنید: <code>/Library/PrivilegedHelperTools/usb-android-tethering</code></p>
+        </details>
+        <p class="note">نسخهٔ 0.3.0 هنوز با گوشی واقعی آزمایش نشده است. نسخه‌های قبلی با یک گوشی سامسونگ و پروتکل RNDIS آزمایش شده‌اند.</p>
+        <p class="sr-only" id="copy-status" role="status"></p>
+      </div>
+    </div>
+    <div class="rig">
+<svg direction="ltr" class="long" viewBox="0 0 460 470" fill="none" aria-hidden="true" font-family="-apple-system,sans-serif" font-size="17"><g transform="matrix(-1 0 0 1 460 0)"><rect x="1" y="1" width="188" height="388" rx="32" fill="var(--raised)" stroke="var(--line-strong)"/><rect x="71" y="15" width="48" height="13" rx="6.5" fill="var(--cable)"/><rect x="136" y="177" width="40" height="24" rx="12" fill="var(--cable)"/><g class="on"><rect x="136" y="177" width="40" height="24" rx="12" fill="var(--accent)"/><circle cx="164" cy="189" r="9" fill="var(--raised)"/></g><path d="M95 426a40 40 0 0 0 40 40H296a40 40 0 0 0 40-40V280" stroke="var(--cable)" stroke-width="8"/><path class="draw" pathLength="1" d="M95 426a40 40 0 0 0 40 40H296a40 40 0 0 0 40-40V280" stroke="var(--accent)" stroke-width="2.5"/><defs><g id="p" fill="var(--cable)"><rect x="-7" width="14" height="12" rx="3" fill="var(--muted)"/><rect x="-12" y="4" width="24" height="30" rx="7" stroke="var(--line-strong)"/><path d="M-6 34H6L4 44H-4"/></g></defs><use href="#p" x="95" y="386"/><use href="#p" x="336" y="240"/><rect x="212" y="138" width="247" height="102" rx="10" fill="var(--raised)" stroke="var(--line-strong)"/><g fill="var(--text)"><g class="up" font-size="16"><circle cx="237" cy="192" r="5" fill="var(--accent)"/></g></g></g><g fill="var(--text)" font-family="Vazirmatn,Tahoma,sans-serif" text-anchor="end"><text x="446" y="184" font-size="15" direction="rtl" text-anchor="start">اشتراک‌گذاری</text><text x="446" y="207" font-size="15" direction="rtl" text-anchor="start">اینترنت با USB</text><text x="228" y="170" textLength="190" font-weight="600" font-family="-apple-system,sans-serif">USB Android Tethering</text><g class="up"><text x="212" y="199" font-size="16" direction="rtl" text-anchor="start">متصل</text></g><text x="212" y="221" font-size="15" fill="var(--muted)" font-family="ui-monospace,monospace">feth7070</text></g></svg>
+<svg direction="ltr" class="short" viewBox="0 -65 340 311" fill="none" aria-hidden="true" font-family="-apple-system,sans-serif" font-size="17"><g transform="matrix(-1 0 0 1 340 0)"><rect x="41" y="-64" width="200" height="130" rx="28" fill="var(--raised)" stroke="var(--line-strong)"/><rect x="117" y="-50" width="48" height="12" rx="6" fill="var(--cable)"/><rect x="179" y="16" width="40" height="24" rx="12" fill="var(--cable)"/><g class="on"><rect x="179" y="16" width="40" height="24" rx="12" fill="var(--accent)"/><circle cx="207" cy="28" r="9" fill="var(--raised)"/></g><path d="M141 94c0 24 58 0 58 24" stroke="var(--cable)" stroke-width="8"/><path class="draw" pathLength="1" d="M141 94c0 24 58 0 58 24" stroke="var(--accent)" stroke-width="2.5"/><defs><g id="q" fill="var(--cable)"><rect x="-7" width="14" height="12" rx="3" fill="var(--muted)"/><rect x="-12" y="4" width="24" height="30" rx="7" stroke="var(--line-strong)"/><path d="M-6 34H6L4 44H-4"/></g></defs><use href="#q" transform="matrix(.75 0 0 .75 141 64)"/><rect x="1" y="150" width="338" height="95" rx="10" fill="var(--raised)" stroke="var(--line-strong)"/><g fill="var(--text)"><g class="up" font-size="16"><circle cx="29" cy="197" r="5" fill="var(--accent)"/></g></g><use href="#q" transform="matrix(.75 0 0 -.75 199 150)"/></g><g fill="var(--text)" font-family="Vazirmatn,Tahoma,sans-serif" text-anchor="end"><text x="284" y="22" font-size="15" direction="rtl" text-anchor="start">اشتراک‌گذاری</text><text x="284" y="45" font-size="15" direction="rtl" text-anchor="start">اینترنت با USB</text><text x="316" y="175" textLength="190" font-weight="600" font-family="-apple-system,sans-serif">USB Android Tethering</text><g class="up"><text x="299" y="204" font-size="16" direction="rtl" text-anchor="start">متصل</text></g><text x="299" y="226" font-size="15" fill="var(--muted)" font-family="ui-monospace,monospace">feth7070</text></g></svg>
+    </div>
+  </div>
+
+  <section id="install" class="wrap" aria-labelledby="install-h">
+    <h2 id="install-h">آموزش اتصال اینترنت گوشی به مک با کابل USB</h2>
+    <div class="setup">
+      <ol class="steps" role="list">
+        <li><span class="n" aria-hidden="true">۱</span><div><h3>برنامه را روی مک نصب کنید</h3><p><a href="#install-box">دستور بالا</a> را در برنامهٔ Terminal اجرا کنید. این کار فقط یک بار لازم است.</p></div></li>
+        <li><span class="n" aria-hidden="true">۲</span><div><h3>گوشی را وصل کنید</h3><p>از کابلی استفاده کنید که انتقال داده دارد. کابل‌های فقط شارژ کار نمی‌کنند.</p></div></li>
+        <li><span class="n" aria-hidden="true">۳</span><div><h3>تترینگ USB را روشن کنید</h3><p>در تنظیمات گوشی «اشتراک‌گذاری اینترنت با USB» یا <bdi>USB tethering</bdi> را جستجو و روشن کنید. نام آن در گوشی‌های مختلف کمی فرق دارد و شاید با جدا کردن کابل دوباره خاموش شود.</p></div></li>
+        <li><span class="n" aria-hidden="true">۴</span><div><h3>اتصال را بررسی کنید</h3><p>دستور <code>usb-android-tethering status</code> را اجرا کنید. اگر خطی با <code>Tether: online</code> دیدید، وصل هستید.</p></div></li>
+      </ol>
+      <div>
+        <figure class="term">
+          <figcaption>نمونهٔ خروجی</figcaption>
+<pre><span><b>$ usb-android-tethering status</b></span><span><i>Background service:</i> installed, running (pid 4127)</span><span><i>Tether:            </i> <em>online</em> for 12s (pid 4127)</span><span><i>Interface:         </i> feth7070 (primary network)</span><span><i>Address:           </i> 192.168.211.47 via 192.168.211.44  DNS 192.168.211.44</span><span><i>Traffic:           </i> ↓ 18.4 MB  ↑ 1.2 MB</span><span><i>Primary network:   </i> feth7070</span><span><i>Phone:             </i> 04e8:6863 "SAMSUNG_Android" RNDIS (bus 1 addr 4, ctrl if 0, data if 1)</span></pre>
+        </figure>
+        <p class="note"><strong>مراقب حجم بسته باشید.</strong> گوشی بر وای‌فای اولویت دارد. تا وقتی وصل است، مک از بستهٔ اینترنت گوشی مصرف می‌کند.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="help" class="wrap cols" aria-labelledby="help-h">
+    <div class="stick">
+      <h2 id="help-h">وصل نمی‌شود؟</h2>
+      <p class="intro">اول دستور <code>usb-android-tethering status</code> را اجرا کنید. اگر کاری لازم باشد، معمولاً همان‌جا می‌گوید.</p>
+    </div>
+    <div class="rows">
+      <div class="row"><h3>دانلود یا نصب خطا می‌دهد</h3><p class="muted">هنگام نصب، مک باید به گیت‌هاب و سرورهای Homebrew دسترسی داشته باشد. اتصال را بررسی کنید و همان دستور را دوباره اجرا کنید.</p></div>
+      <div class="row"><h3>خطای <bdi>command not found</bdi></h3><p class="muted">اگر با اسکریپت نصب کرده‌اید، به‌جای <code>usb-android-tethering</code> مسیر کامل را بنویسید: <code>/Library/PrivilegedHelperTools/usb-android-tethering</code></p></div>
+      <div class="row"><h3>گوشی پیدا نمی‌شود</h3><p class="muted">تترینگ USB را خاموش و روشن کنید. بعد کابل و درگاه دیگری را امتحان کنید.</p></div>
+      <div class="row"><h3>روی <bdi>connecting</bdi> می‌ماند</h3><p class="muted">مطمئن شوید اینترنت همراه گوشی روشن است. تترینگ را خاموش و روشن کنید.</p></div>
+      <div class="row"><h3>وصل است، ولی اینترنت ندارد</h3><p class="muted">اینترنت و حجم باقی‌ماندهٔ بستهٔ گوشی را بررسی کنید. اگر VPN از قبل روشن بوده، یک بار قطع و وصلش کنید.</p></div>
+      <div class="row"><h3>خطای <bdi>Access denied</bdi> در گزارش</h3><p class="muted">فایل گزارش اینجاست: <code>/var/log/usb-android-tethering.log</code>. درایور دیگری گوشی را گرفته است، معمولاً HoRNDIS یا DroidTether قدیمی. آن را حذف کنید و گوشی را دوباره وصل کنید.</p></div>
+      <div class="row"><h3>هنوز مشکل دارید؟</h3><p class="muted">دستور <code>usb-android-tethering diagnose</code> را اجرا کنید. خروجی آن شمارهٔ سریال و نشانی‌ها را نشان نمی‌دهد، ولی پیش از ارسال خودتان هم آن را بخوانید. سپس <a href="https://github.com/frosty-universe/usb-android-tethering/issues/new/choose">مشکل را در گیت‌هاب گزارش دهید</a>. فهرست کامل خطاها در <a href="https://github.com/frosty-universe/usb-android-tethering#troubleshooting">راهنمای انگلیسی</a> است.</p></div>
+    </div>
+  </section>
+
+  <section id="security" class="wrap cols" aria-labelledby="security-h">
+    <div class="stick">
+      <h2 id="security-h">پیش از وارد کردن رمز عبور</h2>
+      <p class="intro">ساختن رابط شبکه در مک به دسترسی root نیاز دارد. اینجا می‌بینید دقیقاً به چه چیزی اجازه می‌دهید.</p>
+    </div>
+    <div class="rows">
+      <div class="row"><h3>چه چیزی با دسترسی root اجرا می‌شود؟</h3><p class="muted">یک سرویس پس‌زمینه که رابط شبکه و تنظیمات آن را مدیریت می‌کند. با روشن شدن مک اجرا می‌شود و هیچ پورت شبکه‌ای باز نمی‌کند. اگر <code>adb</code> داشته باشید، سرویس ممکن است آن را با حساب کاربری شما اجرا کند؛ سرور adb فقط روی همین مک در دسترس است. <a href="https://github.com/frosty-universe/usb-android-tethering/blob/main/SECURITY.md">جزئیات امنیتی (انگلیسی)</a></p></div>
+      <div class="row"><h3>چه چیزی نصب می‌شود؟</h3><p class="muted">خود برنامه در <code>/Library/PrivilegedHelperTools</code>، یک سرویس launchd، شبکه‌ای با نام <bdi>USB Android Tethering</bdi> و فایل گزارش در <code>/var/log</code>.</p></div>
+      <div class="row"><h3>برنامه از کجا می‌آید؟</h3><p class="muted">مک شما آن را از کد منبع همان نسخه می‌سازد. فایل آماده‌ای برای دانلود منتشر نمی‌شود. بستهٔ کد منبع امضای دیجیتال ندارد.</p></div>
+      <div class="row"><h3>چطور به‌روزرسانی کنم؟</h3><p class="muted">اول <code>brew upgrade</code> و بعد <code>sudo usb-android-tethering install</code> را اجرا کنید، چون سرویس نسخهٔ جداگانهٔ خودش را دارد. اگر با اسکریپت نصب کرده‌اید، همان اسکریپت را دوباره اجرا کنید.</p></div>
+      <div class="row"><h3>چطور حذفش کنم؟</h3><p class="muted">دستور <code>sudo usb-android-tethering uninstall --purge</code> سرویس، شبکه، برنامهٔ نصب‌شده و گزارش‌ها را پاک می‌کند. اگر با Homebrew نصب کرده‌اید، بعد از آن <code>brew uninstall usb-android-tethering</code> را هم اجرا کنید. اگر با اسکریپت نصب کرده‌اید، مسیر کامل را از بخش <a href="#help">راهنما</a> بردارید.</p></div>
+    </div>
+  </section>
+
+  <section id="why" class="wrap" aria-labelledby="why-h">
+    <div class="split">
+      <h2 id="why-h">چرا مک اینترنت گوشی اندروید را نمی‌شناسد؟</h2>
+      <p class="intro">بیشتر گوشی‌های اندروید از پروتکل RNDIS مایکروسافت استفاده می‌کنند و macOS هیچ‌وقت از آن پشتیبانی نکرده است. این برنامه همان درایوری است که کم بود.</p>
+    </div>
+    <ol class="trio" id="how" role="list">
+      <li><h3>گوشی</h3><p class="muted">اینترنت خود را با کابل USB به اشتراک می‌گذارد، ولی اغلب با زبانی که مک بلد نیست.</p></li>
+      <li><h3>درایور</h3><p class="muted">یک برنامهٔ معمولی است، نه افزونهٔ کرنل. داده‌ها را بین کابل USB و یک رابط اترنت مجازی جابه‌جا می‌کند.</p></li>
+      <li><h3>مک</h3><p class="muted">یک شبکهٔ کابلی می‌بیند. نشانی IP، مسیرها و DNS را خود macOS تنظیم می‌کند و VPN آن را اترنت می‌بیند، نه تونل.</p></li>
+    </ol>
+  </section>
+
+  <section id="features" class="wrap" aria-labelledby="features-h">
+    <h2 id="features-h">بعد از نصب چه کار می‌کند؟</h2>
+    <ul class="grid" role="list">
+      <li><h3>کدام گوشی‌ها؟</h3><p class="muted">گوشی‌هایی که RNDIS دارند، یعنی بیشتر گوشی‌های اندروید. برای گوشی‌های CDC-NCM و CDC-ECM که خود macOS راه‌اندازی نکند، پشتیبانی فقط با تست نرم‌افزاری بررسی شده است. <a href="https://github.com/frosty-universe/usb-android-tethering/blob/main/docs/COMPATIBILITY.md">فهرست سازگاری (انگلیسی)</a></p></li>
+      <li><h3>اتصال خودکار</h3><p class="muted">با روشن شدن مک اجرا می‌شود و هر بار که گوشی را وصل کنید و تترینگ روشن باشد، دوباره متصل می‌شود. اگر بعد از حالت خواب تا چند ثانیه وصل نشد، کابل را جدا و دوباره وصل کنید.</p></li>
+      <li><h3>اولویت بالاتر از وای‌فای</h3><p class="muted">اگر می‌خواهید گوشی فقط وقتی شبکهٔ دیگری ندارید استفاده شود، <code>sudo usb-android-tethering install --no-primary</code> را اجرا کنید. در هر نصب دوباره هم این گزینه را بنویسید.</p></li>
+      <li><h3>برگشت به شبکهٔ قبلی</h3><p class="muted">با جدا کردن گوشی، مک به وای‌فای یا شبکه‌های دیگر شما برمی‌گردد.</p></li>
+      <li><h3>فقط IPv4</h3><p class="muted">این انتخاب عمدی است: برنامه مسیر IPv6 تازه‌ای نمی‌سازد که از کنار VPN مخصوص IPv4 رد شود.</p></li>
+      <li><h3>مناسب اسکریپت‌نویسی</h3><p class="muted">دستورهای <code>status</code> و <code>devices</code> با <code class="nb">--json</code> خروجی JSON می‌دهند.</p></li>
+    </ul>
+  </section>
+
+  <section id="compare" class="wrap" aria-labelledby="compare-h">
+    <h2 id="compare-h">مقایسه با روش‌های دیگر</h2>
+    <div class="scroll">
+      <table aria-labelledby="compare-h">
+        <thead>
+          <tr><th scope="col"><span class="sr-only">ویژگی</span></th><th scope="col" class="us">این برنامه</th><th scope="col"><bdi>HoRNDIS</bdi></th><th scope="col">ابزارهای تونلی</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">مک‌های اپل سیلیکون و macOS جدید</th><td class="us y">دارد</td><td class="x">ندارد</td><td class="y">دارد</td></tr>
+          <tr><th scope="row">بدون تغییر امنیت راه‌اندازی</th><td class="us y">بله</td><td class="x">خیر</td><td class="y">بله</td></tr>
+          <tr><th scope="row">نمایش به‌صورت شبکهٔ کابلی</th><td class="us y">بله</td><td class="y">بله</td><td class="x">خیر</td></tr>
+          <tr><th scope="row">استفادهٔ هم‌زمان با VPN</th><td class="us y">بله</td><td class="y">بله</td><td>اغلب نه</td></tr>
+          <tr><th scope="row">پروتکل گوشی</th><td class="us"><bdi>RNDIS, NCM, ECM</bdi></td><td><bdi>RNDIS</bdi></td><td>متفاوت</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="small tnote">NCM و ECM فقط با تست نرم‌افزاری بررسی شده‌اند، نه با گوشی واقعی.</p>
+    <details class="more-table" id="tetherkit">
+      <summary id="tetherkit-h">تفاوت با TetherKit</summary>
+      <p class="intro"><a href="https://github.com/XiaoMiku01/TetherKit">TetherKit</a> هم یک درایور RNDIS بدون افزونهٔ کرنل برای مک است. اگر برنامه‌ای با رابط گرافیکی می‌خواهید، آن را انتخاب کنید. اطلاعات ستون آن از README و مجوز خودش در ۱۰ دی ۱۴۰۵ برداشته شده است.</p>
+      <div class="scroll">
+        <table aria-labelledby="tetherkit-h">
+          <thead>
+            <tr><th scope="col"><span class="sr-only">مورد</span></th><th scope="col" class="us">این برنامه</th><th scope="col"><bdi>TetherKit</bdi></th></tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row">پروتکل‌ها</th><td class="us"><bdi>RNDIS, NCM, ECM</bdi></td><td><bdi>RNDIS</bdi></td></tr>
+            <tr><th scope="row">آزمایش با گوشی واقعی</th><td class="us">نسخهٔ 0.3.0 هنوز نه؛ قبلی‌ها با سامسونگ</td><td>بله؛ خودش حدود ۳۲۶ مگابیت بر ثانیه دانلود گزارش کرده</td></tr>
+            <tr><th scope="row">نمایش در تنظیمات مک</th><td class="us">بله، با نام <bdi>USB Android Tethering</bdi></td><td>اگر از خط فرمان تنظیم شود، نه</td></tr>
+            <tr><th scope="row">شروع به کار</th><td class="us">با روشن شدن مک و هر اتصال گوشی</td><td>وقتی برنامه یا دستور را اجرا کنید</td></tr>
+            <tr><th scope="row">نشانی IP و مسیرها</th><td class="us">با macOS، با اولویت بالاتر از وای‌فای</td><td>با macOS یا نشانی ثابت، از برنامه یا با دستور</td></tr>
+            <tr><th scope="row">رابط کاربری</th><td class="us">خط فرمان</td><td>برنامهٔ مک و خط فرمان</td></tr>
+            <tr><th scope="row">نسخهٔ macOS</th><td class="us">11 و بالاتر</td><td>برنامه از 14، خط فرمان از 13.3</td></tr>
+            <tr><th scope="row">نصب</th><td class="us">ساخت از کد منبع، با Homebrew یا اسکریپت</td><td>ساخت از کد منبع با Homebrew، یا فایل آمادهٔ arm64 بدون امضا</td></tr>
+            <tr><th scope="row">مجوز</th><td class="us"><bdi>MIT</bdi> یا <bdi>Apache-2.0</bdi></td><td><bdi>MIT</bdi></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </details>
+  </section>
+
+  <section id="faq" class="wrap cols" aria-labelledby="faq-h">
+    <h2 id="faq-h" class="stick">سوالات متداول</h2>
+    <div class="rows faq">
+      <details><summary>اینترنت گوشی اندروید را چطور با کابل به مک وصل کنم؟</summary><p>برنامه را روی مک نصب کنید، گوشی را با کابل USB وصل کنید و در تنظیمات گوشی «اشتراک‌گذاری اینترنت با USB» را روشن کنید. مک خودش وصل می‌شود.</p></details>
+      <details><summary>با VPN کار می‌کند؟</summary><p>بله. مک گوشی را یک شبکهٔ اترنت می‌بیند، پس VPN مثل هر شبکهٔ کابلی روی آن اجرا می‌شود. اگر VPN را پیش از وصل کردن گوشی روشن کرده‌اید، یک بار قطع و وصلش کنید.</p></details>
+      <details><summary>از حجم بستهٔ اینترنت گوشی کم می‌شود؟</summary><p>بله. تا وقتی گوشی وصل است، مک از اینترنت همراه گوشی استفاده می‌کند. دانلودها و به‌روزرسانی‌های مک هم از همان بسته کم می‌شوند.</p></details>
+      <details><summary>HoRNDIS روی مک‌های اپل سیلیکون کار می‌کند؟</summary><p>نه. HoRNDIS افزونهٔ کرنل است و روی macOS جدید اجرا نمی‌شود. این برنامه همان کار را بدون افزونهٔ کرنل انجام می‌دهد.</p></details>
+      <details><summary>باید USB debugging را روشن کنم یا adb نصب کنم؟</summary><p>نه. کافی است تترینگ USB را خودتان روشن کنید. اگر USB debugging روشن و adb نصب باشد، برنامه می‌تواند در اندروید ۹ و بالاتر تترینگ را خودکار روشن کند.</p></details>
+      <details><summary>رایگان است؟</summary><p>بله. این برنامه رایگان و متن‌باز است. نسخهٔ پولی، ثبت‌نام و ارسال اطلاعات کاربر ندارد.</p></details>
+    </div>
+  </section>
+
+  <section class="wrap end" aria-labelledby="end-h">
+    <h2 id="end-h">آماده‌اید وصل شوید؟</h2>
+    <div class="actions">
+      <a class="btn solid" href="#install-box">نصب رایگان</a>
+      <a class="btn" href="https://github.com/frosty-universe/usb-android-tethering">مشاهده در گیت‌هاب</a>
+    </div>
+  </section>
+</main>
+<footer>
+  <div class="wrap">
+    <nav aria-label="پیوندهای پایین صفحه">
+      <a href="https://github.com/frosty-universe/usb-android-tethering">کد منبع</a>
+      <a href="https://github.com/frosty-universe/usb-android-tethering/blob/main/README.fa.md">راهنمای فارسی</a>
+      <a href="https://github.com/frosty-universe/usb-android-tethering/blob/main/docs/COMPATIBILITY.md">سازگاری</a>
+      <a href="https://github.com/frosty-universe/usb-android-tethering/blob/main/SECURITY.md">امنیت</a>
+      <a href="https://github.com/frosty-universe/usb-android-tethering/releases">نسخه‌ها</a>
+      <a href="https://github.com/frosty-universe/usb-android-tethering/issues">گزارش مشکل</a>
+    </nav>
+    <small>اندروید نشان تجاری Google LLC و macOS نشان تجاری Apple Inc است. این پروژه وابسته به گوگل، اپل یا هیچ سازندهٔ گوشی نیست. مجوز: MIT یا Apache-2.0.</small>
+  </div>
+</footer>
+</body>
+</html>
