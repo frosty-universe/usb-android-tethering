@@ -74,7 +74,7 @@ fn drain(pipe: Option<impl Read + Send + 'static>) -> mpsc::Receiver<Vec<u8>> {
 
 /// Like `Command::output` with `input` on stdin, but killed if not finished within `limit`:
 /// the callers run on the supervision loop, which must never block for good.
-fn output_within(cmd: &mut Command, input: &[u8], limit: Duration) -> Result<Output> {
+pub(crate) fn output_within(cmd: &mut Command, input: &[u8], limit: Duration) -> Result<Output> {
     let deadline = Instant::now() + limit;
     let mut child = cmd
         .stdin(Stdio::piped())
@@ -104,7 +104,8 @@ fn output_within(cmd: &mut Command, input: &[u8], limit: Duration) -> Result<Out
     })();
     let Some((status, stdout, stderr)) = finished else {
         let _ = child.kill();
-        let _ = child.wait();
+        // Reaped elsewhere: a child stuck in the kernel ignores the kill until it gets out.
+        std::thread::spawn(move || child.wait());
         bail!("no answer within {limit:?}");
     };
     sent.context("send commands")?;
@@ -297,12 +298,16 @@ fn install_script(ifname: &str, set: &str, order_change: &str) -> String {
          d.init\n\
          d.add FTPPassive # 1\n\
          set /NetworkServices/{id}/Proxies\n\
-         set {set}/Network/Service/{id} /NetworkServices/{id}\n\
-         {order_change}\
-         commit\n\
-         apply\n",
+         {}",
         quote(ifname),
+        link_script(set, order_change),
     )
+}
+
+/// Adds the defined service to a network location and commits.
+fn link_script(set: &str, order_change: &str) -> String {
+    let id = SERVICE_ID;
+    format!("set {set}/Network/Service/{id} /NetworkServices/{id}\n{order_change}commit\napply\n")
 }
 
 /// Whether the service is in the preferences. An `Err` means scutil could not say, which
@@ -311,15 +316,51 @@ pub fn exists() -> Result<bool> {
     Ok(service_ids()?.iter().any(|id| id == SERVICE_ID))
 }
 
-fn install_once(ifname: &str, first: bool) -> Result<()> {
+/// Whether the current network location includes the service: macOS configures no others.
+fn linked() -> Result<bool> {
+    let current = current_set()?;
+    let prefix = format!("{}/Network/Service/", checked_set(&current)?);
+    let listed = prefs(&format!("list {current}/Network/Service\n"))?;
+    Ok(list_ids(&listed, &prefix).iter().any(|id| id == SERVICE_ID))
+}
+
+/// Whether macOS can use the service right now. An `Err` means scutil could not say.
+pub fn configured() -> Result<bool> {
+    Ok(exists()? && linked()?)
+}
+
+/// The current location and the order change that goes with putting the service in it.
+fn placement(first: bool) -> Result<(String, String)> {
     let current = current_set()?;
     let set = checked_set(&current)?;
     let order_change = add_to_order(set, service_order(set)?, first).unwrap_or_else(|| {
         log::warn!("leaving the network service order unchanged: it cannot be rewritten safely");
         String::new()
     });
-    prefs(&install_script(ifname, set, &order_change))?;
+    Ok((current, order_change))
+}
+
+fn install_once(ifname: &str, first: bool) -> Result<()> {
+    let (set, order_change) = placement(first)?;
+    prefs(&install_script(ifname, &set, &order_change))?;
     Ok(())
+}
+
+/// Creates the service if it is missing, and adds it to the current location if only that
+/// is missing (the user switched or made a location since it was created).
+pub fn ensure(ifname: &str, first: bool) -> Result<()> {
+    if !retry(RETRY_DELAY, exists)? {
+        return install(ifname, first);
+    }
+    retry(RETRY_DELAY, || {
+        if !linked()? {
+            let (set, order_change) = placement(first)?;
+            prefs(&link_script(&set, &order_change))?;
+            anyhow::ensure!(linked()?, "the service was not listed after the commit");
+        }
+        Ok(())
+    })
+    .context("could not add the network service to this network location")
 }
 
 /// Runs `op` until it succeeds, a few times: a commit fails if System Settings (or the crash
@@ -824,6 +865,23 @@ mod tests {
         assert_eq!(listed(), before.names);
         assert_eq!(raw_order(), before.order);
         assert!(!remove().unwrap());
+    }
+
+    #[test]
+    #[ignore = "needs root on macOS"]
+    fn macos_ensure_restores_a_service_missing_from_the_location() {
+        let before = Restore::new();
+        install(HOST, true).unwrap();
+        // As after switching to a location made without it.
+        let set = current_set().unwrap();
+        prefs(&format!(
+            "remove {set}/Network/Service/{SERVICE_ID}\ncommit\napply\n"
+        ))
+        .unwrap();
+        assert!(exists().unwrap() && !configured().unwrap());
+        ensure(HOST, true).unwrap();
+        assert!(configured().unwrap());
+        assert_eq!(before.check_installed()[0], SERVICE_NAME);
     }
 
     #[test]
