@@ -176,9 +176,16 @@ fn parse_reply(text: &str) -> Outcome {
         Outcome::Sent
     } else if adb_says("unauthorized") {
         Outcome::Unauthorized
-    } else if ["not found", "offline", "no devices", "still authorizing"]
-        .iter()
-        .any(|w| adb_says(w))
+    } else if [
+        "not found",
+        "offline",
+        "no devices",
+        "still authorizing",
+        "still connecting",
+        "protocol fault",
+    ]
+    .iter()
+    .any(|w| adb_says(w))
     {
         Outcome::NotReady
     } else {
@@ -550,6 +557,14 @@ mod tests {
             Outcome::NotReady
         );
         assert_eq!(parse_reply("adb: device offline\n"), Outcome::NotReady);
+        assert_eq!(
+            parse_reply("error: device still connecting\n"),
+            Outcome::NotReady
+        );
+        assert_eq!(
+            parse_reply("error: protocol fault (couldn't read status): Undefined error: 0\n"),
+            Outcome::NotReady
+        );
         assert_eq!(
             parse_reply("error: device unauthorized.\n"),
             Outcome::Unauthorized

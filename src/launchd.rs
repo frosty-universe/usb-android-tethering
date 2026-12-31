@@ -4,8 +4,10 @@
 use anyhow::{Context, Result, bail};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Output};
 use std::time::{Duration, Instant};
+
+use crate::netservice::output_within;
 
 pub const LABEL: &str = "com.usb-android-tethering";
 pub const PLIST: &str = "/Library/LaunchDaemons/com.usb-android-tethering.plist";
@@ -15,28 +17,9 @@ pub const LOG: &str = "/var/log/usb-android-tethering.log";
 /// ignores SIGTERM: giving up sooner would fail an upgrade that was about to succeed.
 const STOP_WAIT: Duration = Duration::from_secs(30);
 
-/// Like `Command::output`, but kills a command that outlives `limit`. For short output only:
-/// the pipes are read after the exit, so a long one would fill them and count as hung.
-fn output_within(cmd: &mut Command, limit: Duration) -> std::io::Result<Output> {
-    let mut child = cmd.stdin(Stdio::null()).stderr(Stdio::piped()).spawn()?;
-    let deadline = Instant::now() + limit;
-    while child.try_wait()?.is_none() {
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            // Not waited for here: a child stuck in the kernel would block us after all.
-            std::thread::spawn(move || child.wait());
-            return Err(std::io::ErrorKind::TimedOut.into());
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    child.wait_with_output()
-}
-
 fn launchctl(args: &[&str]) -> Result<()> {
     // `bootout` can take until the job has exited, so it gets as long as that may.
-    let mut cmd = Command::new("/bin/launchctl");
-    cmd.args(args).stdout(Stdio::piped());
-    let out = output_within(&mut cmd, STOP_WAIT)
+    let out = output_within(Command::new("/bin/launchctl").args(args), b"", STOP_WAIT)
         .with_context(|| format!("run launchctl {}", args.join(" ")))?;
     if !out.status.success() {
         let mut msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
@@ -49,14 +32,17 @@ fn launchctl(args: &[&str]) -> Result<()> {
 }
 
 fn is_loaded() -> bool {
+    let job = format!("system/{LABEL}");
     let mut cmd = Command::new("/bin/launchctl");
-    cmd.args(["print", &format!("system/{LABEL}")])
-        .stdout(Stdio::null());
-    loaded(output_within(&mut cmd, Duration::from_secs(5)))
+    loaded(output_within(
+        cmd.args(["print", &job]),
+        b"",
+        Duration::from_secs(5),
+    ))
 }
 
 /// No answer counts as loaded: taking it as "gone" would remove the files of a live daemon.
-fn loaded(answer: std::io::Result<Output>) -> bool {
+fn loaded(answer: Result<Output>) -> bool {
     answer.map_or(true, |o| o.status.success())
 }
 
@@ -439,13 +425,14 @@ mod tests {
         let started = Instant::now();
         let answer = output_within(
             Command::new("/bin/sleep").arg("30"),
+            b"",
             Duration::from_millis(100),
         );
         assert!(started.elapsed() < Duration::from_secs(8));
         assert!(loaded(answer));
         let mut fails = Command::new("/bin/sh");
         fails.args(["-c", "echo why >&2; exit 3"]);
-        let out = output_within(&mut fails, Duration::from_secs(10)).unwrap();
+        let out = output_within(&mut fails, b"", Duration::from_secs(10)).unwrap();
         assert_eq!(out.stderr, b"why\n");
         assert!(!loaded(Ok(out)));
     }
