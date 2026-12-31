@@ -12,4 +12,5 @@
 | 2026-12-23 | After a failed open, USB changes during the attempt do not skip the retry delay | Opening can itself re-enumerate the phone, which would loop without a pause |
 | 2026-12-23 | `diagnose` prints by allow-list | It is posted publicly; an unknown value must not be shown |
 | 2026-12-23 | Root tests run in GitHub's macOS runners | The only real macOS available; the script refuses to run outside CI |
+| 2026-12-31 | Website: one accent colour that means "connected", self-hosted 11 KB font | Follows the two design skills the owner chose, except their Google Fonts links and serif/terracotta look: the page must load nothing from other servers |
 | 2026-12-23 | No new dependencies | None were needed |

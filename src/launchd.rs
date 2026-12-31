@@ -4,8 +4,10 @@
 use anyhow::{Context, Result, bail};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 use std::time::{Duration, Instant};
+
+use crate::netservice::output_within;
 
 pub const LABEL: &str = "com.usb-android-tethering";
 pub const PLIST: &str = "/Library/LaunchDaemons/com.usb-android-tethering.plist";
@@ -16,10 +18,9 @@ pub const LOG: &str = "/var/log/usb-android-tethering.log";
 const STOP_WAIT: Duration = Duration::from_secs(30);
 
 fn launchctl(args: &[&str]) -> Result<()> {
-    let out = Command::new("/bin/launchctl")
-        .args(args)
-        .output()
-        .context("run launchctl")?;
+    // `bootout` can take until the job has exited, so it gets as long as that may.
+    let out = output_within(Command::new("/bin/launchctl").args(args), b"", STOP_WAIT)
+        .with_context(|| format!("run launchctl {}", args.join(" ")))?;
     if !out.status.success() {
         let mut msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
         if msg.is_empty() {
@@ -31,10 +32,18 @@ fn launchctl(args: &[&str]) -> Result<()> {
 }
 
 fn is_loaded() -> bool {
-    Command::new("/bin/launchctl")
-        .args(["print", &format!("system/{LABEL}")])
-        .output()
-        .is_ok_and(|o| o.status.success())
+    let job = format!("system/{LABEL}");
+    let mut cmd = Command::new("/bin/launchctl");
+    loaded(output_within(
+        cmd.args(["print", &job]),
+        b"",
+        Duration::from_secs(5),
+    ))
+}
+
+/// No answer counts as loaded: taking it as "gone" would remove the files of a live daemon.
+fn loaded(answer: Result<Output>) -> bool {
+    answer.map_or(true, |o| o.status.success())
 }
 
 /// Unloads the job and waits until launchd has really let go of it (the daemon's teardown
@@ -409,6 +418,23 @@ mod tests {
             "plutil rejected the plist: {}",
             String::from_utf8_lossy(&out.stdout)
         );
+    }
+
+    #[test]
+    fn a_hung_launchctl_is_cut_off_and_not_taken_as_unloaded() {
+        let started = Instant::now();
+        let answer = output_within(
+            Command::new("/bin/sleep").arg("30"),
+            b"",
+            Duration::from_millis(100),
+        );
+        assert!(started.elapsed() < Duration::from_secs(8));
+        assert!(loaded(answer));
+        let mut fails = Command::new("/bin/sh");
+        fails.args(["-c", "echo why >&2; exit 3"]);
+        let out = output_within(&mut fails, b"", Duration::from_secs(10)).unwrap();
+        assert_eq!(out.stderr, b"why\n");
+        assert!(!loaded(Ok(out)));
     }
 
     #[test]

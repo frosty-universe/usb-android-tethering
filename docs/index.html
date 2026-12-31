@@ -9,9 +9,10 @@
 <link rel="canonical" href="https://frosty-universe.github.io/usb-android-tethering/">
 <meta name="robots" content="index, follow">
 <meta name="color-scheme" content="dark light">
-<meta name="theme-color" content="#07090f" media="(prefers-color-scheme: dark)">
-<meta name="theme-color" content="#f6f7fb" media="(prefers-color-scheme: light)">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%233ddc84'/%3E%3Cstop offset='1' stop-color='%238b5cf6'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='100' height='100' rx='24' fill='url(%23g)'/%3E%3Cpath d='M30 38h40v24H30z M44 62v10h12V62' fill='none' stroke='white' stroke-width='7' stroke-linejoin='round'/%3E%3C/svg%3E">
+<meta name="theme-color" content="#0e1110" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f0f2ef" media="(prefers-color-scheme: light)">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='24' height='24' rx='5.5' fill='%230e1110'/%3E%3Crect x='7' y='4' width='10' height='8' rx='2' stroke='%23e9ede9'/%3E%3Cpath d='M9.5 12v3h5v-3M12 15v5' stroke='%233ddc84'/%3E%3C/svg%3E">
+<link rel="preload" href="fonts/display.woff2" as="font" type="font/woff2" crossorigin>
 
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="usb-android-tethering">
@@ -84,599 +85,447 @@
 </script>
 
 <style>
-  /* ---------- Design tokens ---------- */
+  /* One accent, and it only ever means "connected". Everything else is neutral. */
   :root {
-    --bg: #07090f;
-    --bg-2: #0c1019;
-    --surface: rgba(255, 255, 255, 0.045);
-    --surface-2: rgba(255, 255, 255, 0.07);
-    --border: rgba(255, 255, 255, 0.09);
-    --border-strong: rgba(255, 255, 255, 0.16);
-    --text: #eef2f8;
-    --muted: #a3aec2;
-    --faint: #8a95ab;
-    --green: #3ddc84;
-    --violet: #8b5cf6;
-    --cyan: #22d3ee;
-    --accent-text: #3ddc84;
-    --on-accent: #04120a;
-    --term-bg: #05070c;
-    --grad: linear-gradient(120deg, #3ddc84 0%, #22d3ee 45%, #8b5cf6 100%);
-    --grad-text: var(--grad);
-    --shadow: 0 30px 80px -30px rgba(0, 0, 0, 0.7);
-    --radius: 18px;
-    --ring: #3ddc84;
+    --bg: #0e1110;
+    --raised: #151918;
+    --line: rgba(233, 237, 233, 0.13);
+    --line-strong: rgba(233, 237, 233, 0.3);
+    --text: #e9ede9;
+    --muted: #a5ada7;
+    --accent: #3ddc84;
+    --tint: rgba(61, 220, 132, 0.07);
+    --cable: #39413d;
+    --term: #090b0a;
+    --ease: cubic-bezier(0.16, 1, 0.3, 1);
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   }
   @media (prefers-color-scheme: light) {
     :root {
-      --bg: #f6f7fb;
-      --bg-2: #eef1f7;
-      --surface: rgba(255, 255, 255, 0.72);
-      --surface-2: rgba(255, 255, 255, 0.9);
-      --border: rgba(15, 23, 42, 0.09);
-      --border-strong: rgba(15, 23, 42, 0.16);
-      --text: #0b1220;
-      --muted: #46526a;
-      --faint: #565f73;
-      --accent-text: #086c39;
-      --shadow: 0 30px 70px -35px rgba(15, 23, 42, 0.35);
-      --ring: #086c39;
-      /* Darker stops keep large gradient text above 3:1 on the light background. */
-      --grad-text: linear-gradient(120deg, #07803f 0%, #0e7490 50%, #6d28d9 100%);
+      --bg: #f0f2ef;
+      --raised: #fafbf9;
+      --line: rgba(20, 24, 22, 0.14);
+      --line-strong: rgba(20, 24, 22, 0.34);
+      --text: #141816;
+      --muted: #4d5650;
+      --accent: #0a6a3b;
+      --tint: rgba(10, 106, 59, 0.06);
+      --cable: #b9c0ba;
+      --term: #141816;
     }
   }
+  @font-face { font-family: "Tether Display"; src: url("fonts/display.woff2") format("woff2"); font-weight: 500; font-display: swap; }
+  /* Same width as the display face, so the swap does not move the page. */
+  @font-face { font-family: "Tether Fallback"; src: local("Helvetica Neue"), local("Arial"); size-adjust: 111%; }
 
-  /* ---------- Base ---------- */
   *, *::before, *::after { box-sizing: border-box; }
-  html { -webkit-text-size-adjust: 100%; }
+  html { -webkit-text-size-adjust: 100%; scroll-padding-top: 84px; }
   body {
     margin: 0; background: var(--bg); color: var(--text);
-    font: 16px/1.65 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-    -webkit-font-smoothing: antialiased; overflow-x: hidden;
+    font: 17px/1.6 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
   }
-  a { color: inherit; }
-  code, .mono { font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace; }
-  :focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
-  .install-inner, .terminal { --ring: #3ddc84; } /* always dark, in both themes */
-  .term-body:focus-visible { outline-offset: -3px; }
-  /* Keep in-page targets clear of the sticky header. */
-  #install-box { scroll-margin-top: 80px; }
-  #install-brew { scroll-margin-top: 112px; }
-  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); border: 0; }
-  .wrap { width: min(1120px, 100% - 32px); margin-inline: auto; }
+  a { color: inherit; text-decoration-color: var(--line-strong); text-underline-offset: 0.2em; }
+  a:hover { text-decoration-color: currentColor; }
+  code { font-family: var(--mono); font-size: 0.9em; }
+  p, h1, h2, h3, dl, ol, ul, figure { margin: 0; padding: 0; }
+  ol, ul { list-style: none; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 3px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .skip { position: absolute; left: 16px; top: -60px; z-index: 20; padding: 12px 18px; background: var(--text); color: var(--bg); border-radius: 6px; }
+  .skip:focus { top: 12px; }
+  .wrap { width: min(1200px, 100% - 40px); margin-inline: auto; }
+  h1, h2, h3, .brand, .n { font-family: "Tether Display", "Tether Fallback", sans-serif; font-weight: 500; }
+  h1 { font-size: clamp(2.5rem, 7.4vw, 6rem); line-height: 0.98; letter-spacing: -0.04em; text-wrap: balance; }
+  h2 { font-size: clamp(1.85rem, 4.2vw, 3.25rem); line-height: 1.06; letter-spacing: -0.032em; text-wrap: balance; }
+  h3 { font-size: 1.2rem; line-height: 1.3; letter-spacing: -0.012em; }
+  .muted { color: var(--muted); }
+  .muted strong { color: var(--text); font-weight: 600; }
 
-  /* ---------- Background: gradient mesh + grid ---------- */
-  .bg { position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; }
-  .bg::before {
-    content: ""; position: absolute; inset: -20%;
-    background:
-      radial-gradient(40% 35% at 18% 12%, rgba(61, 220, 132, 0.20), transparent 70%),
-      radial-gradient(35% 30% at 85% 8%, rgba(139, 92, 246, 0.22), transparent 70%),
-      radial-gradient(40% 35% at 70% 75%, rgba(34, 211, 238, 0.12), transparent 70%);
-  }
-  .bg::after {
-    content: ""; position: absolute; inset: 0;
-    background-image:
-      linear-gradient(var(--border) 1px, transparent 1px),
-      linear-gradient(90deg, var(--border) 1px, transparent 1px);
-    background-size: 56px 56px;
-    mask-image: radial-gradient(ellipse 80% 55% at 50% 0%, #000 30%, transparent 75%);
-    -webkit-mask-image: radial-gradient(ellipse 80% 55% at 50% 0%, #000 30%, transparent 75%);
-    opacity: 0.55;
-  }
+  /* Header */
+  .top { position: sticky; top: 0; z-index: 10; background: var(--bg); border-bottom: 1px solid var(--line); }
+  .top .wrap { display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 64px; }
+  .brand { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; font-size: 1rem; letter-spacing: -0.015em; text-decoration: none; white-space: nowrap; }
+  .brand svg { width: 22px; height: 22px; flex: none; }
+  .top nav { display: flex; gap: 4px; margin-right: -12px; }
+  .top nav a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px; font-size: 0.94rem; color: var(--muted); text-decoration: none; transition: color 0.25s; }
+  .top nav a:hover { color: var(--text); }
+  .top nav a:last-child { color: var(--text); }
+  @media (max-width: 760px) { .top nav a:not(:last-child) { display: none; } }
+  @media (max-width: 350px) { .brand { font-size: 0.88rem; } }
 
-  /* ---------- Nav ---------- */
-  .nav {
-    position: sticky; top: 0; z-index: 10;
-    backdrop-filter: saturate(160%) blur(16px); -webkit-backdrop-filter: saturate(160%) blur(16px);
-    background: color-mix(in srgb, var(--bg) 70%, transparent);
-    border-bottom: 1px solid var(--border);
-  }
-  .nav .wrap { display: flex; align-items: center; justify-content: space-between; height: 64px; gap: 16px; }
-  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; text-decoration: none; letter-spacing: -0.01em; white-space: nowrap; }
-  @media (max-width: 360px) { .brand { font-size: 13.5px; gap: 8px; } .nav .wrap { gap: 8px; } .nav-links .gh { padding: 8px 10px; } }
-  .logo { width: 30px; height: 30px; border-radius: 9px; background: var(--grad); display: grid; place-items: center; box-shadow: 0 6px 20px -6px rgba(61, 220, 132, 0.6); }
-  .logo svg { width: 18px; height: 18px; }
-  .nav-links { display: flex; align-items: center; gap: 6px; }
-  .nav-links a { text-decoration: none; color: var(--muted); font-size: 14.5px; padding: 8px 12px; border-radius: 10px; min-height: 40px; display: inline-flex; align-items: center; }
-  .nav-links a:hover { color: var(--text); background: var(--surface); }
-  .nav-links .gh { color: var(--text); border: 1px solid var(--border-strong); gap: 8px; }
-  @media (max-width: 720px) { .nav-links a.hide-sm { display: none; } }
-
-  /* ---------- Hero ---------- */
-  .hero { padding: clamp(56px, 10vw, 110px) 0 40px; text-align: center; }
-  .pill {
-    display: inline-flex; align-items: center; gap: 10px; padding: 6px 14px 6px 6px; border-radius: 999px;
-    border: 1px solid var(--border-strong); background: var(--surface); font-size: 13.5px; color: var(--muted);
-    text-decoration: none;
-  }
-  .pill b { background: var(--grad); color: var(--on-accent); border-radius: 999px; padding: 2px 10px; font-size: 12px; font-weight: 700; }
-  h1 {
-    font-size: clamp(2.5rem, 6.6vw, 5rem); line-height: 1.02; letter-spacing: -0.045em; font-weight: 800;
-    margin: 22px auto 18px; max-width: 17ch; text-wrap: balance;
-  }
-  .grad-text { background: var(--grad-text); -webkit-background-clip: text; background-clip: text; color: transparent; }
-  .lead { font-size: clamp(1.05rem, 1.9vw, 1.28rem); color: var(--muted); max-width: 680px; margin: 0 auto 34px; }
-  .lead strong { color: var(--text); font-weight: 600; white-space: nowrap; }
-
-  /* Install command */
-  .install {
-    position: relative; width: 100%; min-width: 0; max-width: none; margin: 0 auto; padding: 1px; border-radius: 16px; overflow: hidden;
-    background: linear-gradient(120deg, rgba(61, 220, 132, 0.7), rgba(34, 211, 238, 0.45), rgba(139, 92, 246, 0.7));
-    box-shadow: 0 20px 60px -25px rgba(61, 220, 132, 0.45);
-  }
-  .install-inner {
-    display: flex; align-items: center; gap: 12px; min-width: 0; max-width: 100%; overflow: hidden; background: var(--term-bg); border-radius: 15px; padding: 10px 10px 10px 18px;
-  }
-  .install code {
-    flex: 1 1 auto; min-width: 0; color: #c9fbe0; font-size: 14.5px; overflow-wrap: anywhere; text-align: left;
-  }
-  .install .prompt { color: var(--green); user-select: none; margin-right: 8px; }
+  /* Hero */
+  .hero { padding-top: clamp(48px, 8vw, 104px); }
+  .hero-grid { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 32px clamp(32px, 6vw, 88px); margin-top: clamp(28px, 4vw, 52px); align-items: start; }
+  .lead { font-size: clamp(1.06rem, 1.5vw, 1.22rem); line-height: 1.55; max-width: 34em; }
+  .cmd { display: flex; align-items: center; gap: 14px; padding: 12px 12px 12px 18px; background: var(--term); color: #e9ede9; border: 1px solid var(--line); border-radius: 10px; }
+  .cmd code { flex: 1; min-width: 0; font-size: 0.86rem; line-height: 1.6; overflow-wrap: anywhere; }
   .copy {
-    flex: none; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 0; border-radius: 11px; white-space: nowrap;
-    font: inherit; font-size: 14px; font-weight: 600; line-height: 1; cursor: pointer; color: var(--on-accent); background: var(--grad);
-    transition: transform .15s ease, filter .15s ease;
+    flex: none; min-width: 92px; min-height: 44px; padding: 0 16px; border: 0; border-radius: 6px; background: #e9ede9; color: #0e1110;
+    font: 600 0.92rem/1 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; cursor: pointer; touch-action: manipulation; transition: background 0.25s;
   }
-  .copy:hover { filter: brightness(1.08); }
-  .copy:active { transform: scale(0.97); }
-  .copy svg { width: 16px; height: 16px; }
+  .copy:hover { background: #fff; }
+  .copy:active { background: #c4cbc5; }
+  .cmd :focus-visible, .term pre:focus-visible { outline-color: #3ddc84; }
   html:not(.js) .copy { display: none; }
-  .install-stack { display: grid; gap: 14px; width: min(880px, 100%); max-width: 100%; min-width: 0; margin: 0 auto; text-align: left; }
-  .install-stack > div { min-width: 0; max-width: 100%; }
-  .install-stack .install { max-width: 100%; margin: 0; }
-  .install-kicker { margin: 0 0 8px 2px; color: var(--faint); font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
-  .install-note { margin: 14px 0 0; color: var(--faint); font-size: 13.5px; }
-  .table-prose th, .table-prose td { text-align: left; vertical-align: top; }
-  .table-prose tbody th { white-space: nowrap; }
-  .section-lead.follow { margin: 22px auto 0; text-align: center; }
+  .label { margin-bottom: 10px; font-size: 0.94rem; font-weight: 600; }
+  .fine { margin-top: 12px; font-size: 0.92rem; line-height: 1.55; color: var(--muted); }
+  .alt { margin-top: 14px; border-top: 1px solid var(--line); }
+  .alt summary { font-size: 0.94rem; font-weight: 400; padding: 10px 0; }
+  .alt .fine { margin-bottom: 8px; }
 
-  .cta-row { display: flex; justify-content: center; flex-wrap: wrap; gap: 12px; margin-top: 30px; }
-  .btn {
-    display: inline-flex; align-items: center; gap: 9px; min-height: 48px; padding: 0 22px; border-radius: 13px;
-    font-weight: 600; font-size: 15px; text-decoration: none; border: 1px solid var(--border-strong);
-    background: var(--surface); color: var(--text); transition: transform .15s ease, background .15s ease, border-color .15s ease;
+  /* The phone, its cable, and the Mac it is plugged into */
+  .rig { display: grid; grid-template-columns: 316px minmax(0, 1fr); align-items: start; margin-top: clamp(48px, 7vw, 88px); }
+  .rig > svg { display: block; width: 316px; height: 480px; }
+  .rig > svg.short { display: none; }
+  .rig svg text { font: 500 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; fill: var(--text); }
+  .term { min-width: 0; background: var(--term); color: #cfd6d0; border: 1px solid var(--line); border-radius: 12px; }
+  .term figcaption { padding: 13px 22px; font-size: 0.88rem; color: #98a19a; border-bottom: 1px solid rgba(233, 237, 233, 0.11); }
+  .term pre { margin: 0; padding: 20px 22px 26px; overflow-x: auto; font: 0.83rem/1.8 var(--mono); }
+  .term pre b { color: #fff; font-weight: 500; }
+  .term pre i { font-style: normal; color: #98a19a; }
+  .term pre em { font-style: normal; color: #3ddc84; }
+  .live { stroke: var(--accent); }
+  @media (max-width: 1000px) {
+    .rig { grid-template-columns: minmax(0, 1fr); }
+    .rig > svg.long { display: none; }
+    .rig > svg.short { display: block; width: 220px; height: 190px; margin-left: 12px; }
   }
-  .btn:hover { transform: translateY(-1px); background: var(--surface-2); border-color: var(--faint); }
-  .btn.primary { background: var(--text); color: var(--bg); border-color: transparent; }
-  .btn svg { width: 18px; height: 18px; }
-
-  .trust { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px 26px; margin-top: 38px; color: var(--muted); font-size: 14px; list-style: none; padding: 0; }
-  .trust li { display: inline-flex; align-items: center; gap: 8px; }
-  .trust svg { width: 17px; height: 17px; color: var(--accent-text); }
-
-  /* ---------- Terminal ---------- */
-  .terminal {
-    max-width: 880px; margin: 64px auto 0; border-radius: 16px; overflow: hidden; text-align: left;
-    background: var(--term-bg); border: 1px solid rgba(255, 255, 255, 0.1); box-shadow: var(--shadow), 0 0 0 1px rgba(0,0,0,.2);
+  @media (max-width: 820px) { .hero-grid { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 520px) {
+    .cmd { flex-direction: column; align-items: stretch; padding: 14px; }
+    .cmd code { font-size: 0.8rem; }
+    .term pre { padding: 16px; font-size: 0.74rem; }
+    .term figcaption { padding: 12px 16px; }
   }
-  .term-bar { display: flex; align-items: center; gap: 8px; padding: 12px 16px; background: rgba(255, 255, 255, 0.04); border-bottom: 1px solid rgba(255, 255, 255, 0.07); }
-  .dot { width: 12px; height: 12px; border-radius: 50%; }
-  .dot.r { background: #ff5f57; } .dot.y { background: #febc2e; } .dot.g { background: #28c840; }
-  .term-title { margin-left: auto; margin-right: auto; color: #8b95a7; font-size: 12.5px; transform: translateX(-26px); }
-  .term-body { margin: 0; padding: 20px 22px 24px; color: #d6dde8; font-size: 13.5px; line-height: 1.75; overflow-x: auto; }
+
+  /* Sections */
+  section { padding-top: clamp(88px, 12vw, 168px); }
+  .intro { margin-top: 20px; max-width: 38em; color: var(--muted); }
+  .cols { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 40px clamp(32px, 6vw, 88px); align-items: start; }
+  .rows > * { padding: 26px 0; border-top: 1px solid var(--line); }
+  .rows > :last-child { border-bottom: 1px solid var(--line); }
+  @media (min-width: 901px) { .stick { position: sticky; top: 104px; } }
+  @media (max-width: 900px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+
+  .rows h3 + p { margin-top: 8px; }
+  .row { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 6fr); gap: 6px 28px; }
+  .row p { margin: 0 !important; }
+  .rows > .lit { padding: 32px; background: var(--raised); border: 1px solid var(--line); border-radius: 12px; }
+  .rows > .lit + * { border-top: 0; }
+  .lit h3 { font-size: clamp(1.4rem, 2.4vw, 1.85rem); letter-spacing: -0.025em; }
+  .facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 24px; margin-top: 24px; font-size: 0.92rem; }
+  .facts dt { color: var(--muted); }
+  .facts dd { margin: 0; font-family: var(--mono); font-size: 0.86rem; line-height: 1.75; overflow-wrap: anywhere; }
   @media (max-width: 560px) {
-    .term-body { font-size: 11.5px; padding: 16px; }
-    .term-title { display: none; }
-    .install-inner { align-items: stretch; flex-direction: column; gap: 10px; padding: 12px; }
-    .install code { font-size: 12px; line-height: 1.5; }
-    .copy { align-self: flex-end; padding-inline: 12px; }
-    .copy svg { display: none; }
-  }
-  .t-p { color: #3ddc84; } .t-c { color: #e8eef7; } .t-m { color: #7d889c; } .t-ok { color: #3ddc84; } .t-k { color: #9aa7ff; } .t-v { color: #7ee7f5; }
-  .cursor { display: inline-block; width: 8px; height: 1.05em; vertical-align: -2px; background: #3ddc84; margin-left: 2px; }
-  @media (prefers-reduced-motion: no-preference) { .cursor { animation: blink 1.1s steps(1) infinite; } }
-  @keyframes blink { 50% { opacity: 0; } }
-
-  /* ---------- Sections ---------- */
-  section { padding: clamp(64px, 9vw, 110px) 0 0; }
-  .eyebrow { display: inline-block; font-size: 13px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--accent-text); margin-bottom: 12px; }
-  h2 { font-size: clamp(1.9rem, 4vw, 2.9rem); line-height: 1.1; letter-spacing: -0.035em; margin: 0 0 14px; font-weight: 800; text-wrap: balance; }
-  #compare-h .nowrap { white-space: nowrap; }
-  @media (max-width: 360px) { #compare-h .nowrap { font-size: .85em; } }
-  .section-lead { color: var(--muted); font-size: 1.1rem; max-width: 640px; margin: 0 0 40px; }
-  .center { text-align: center; } .center .section-lead { margin-inline: auto; }
-  .center > h2:last-child { margin-bottom: 32px; }
-
-  .glass {
-    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    .row, .facts { grid-template-columns: minmax(0, 1fr); }
+    .facts { gap: 0; } .facts dd { margin-bottom: 12px; }
+    .rows > .lit { padding: 24px 20px; }
   }
 
-  /* Problem → solution */
-  .split { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
-  @media (max-width: 820px) { .split { grid-template-columns: 1fr; } }
-  .split .glass { padding: 28px; }
-  .split h3 { margin: 0 0 10px; font-size: 1.2rem; letter-spacing: -0.01em; }
-  .split p { margin: 0; color: var(--muted); }
-  .tag { display: inline-block; font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 999px; margin-bottom: 14px; }
-  .tag.bad { background: rgba(255, 95, 87, 0.14); color: #ff8a84; }
-  .tag.good { background: rgba(61, 220, 132, 0.14); color: var(--accent-text); }
-  @media (prefers-color-scheme: light) { .tag.bad { color: #b42318; } }
-
-  /* How it works flow */
-  .flow { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0; align-items: center; margin-top: 8px; }
-  .node { text-align: center; padding: 22px 12px; position: relative; }
-  .node .ic { width: 58px; height: 58px; margin: 0 auto 12px; border-radius: 16px; display: grid; place-items: center; background: var(--surface-2); border: 1px solid var(--border-strong); }
-  .node .ic svg { width: 28px; height: 28px; color: var(--text); }
-  .node.hl .ic { background: var(--grad); border-color: transparent; box-shadow: 0 12px 30px -10px rgba(61, 220, 132, 0.6); }
-  .node.hl .ic svg { color: var(--on-accent); }
-  .node b { display: block; font-size: 15px; }
-  .node span { display: block; color: var(--faint); font-size: 13px; margin-top: 2px; }
-  .link { height: 2px; background: linear-gradient(90deg, transparent, var(--green), transparent); opacity: .7; position: relative; }
-  @media (max-width: 820px) {
-    .flow { grid-template-columns: 1fr; }
-    .link { width: 2px; height: 26px; margin: 0 auto; background: linear-gradient(180deg, transparent, var(--green), transparent); }
+  /* Path: one line that fills as you scroll past it */
+  .path { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px; margin-top: 64px; padding-top: 40px; }
+  .path::before, .path::after { content: ""; position: absolute; left: 0; top: 0; width: 100%; height: 3px; background: var(--cable); border-radius: 2px; }
+  .path::after { background: var(--accent); transform-origin: 0 0; }
+  .path li p { margin-top: 6px; max-width: 26em; color: var(--muted); }
+  @media (max-width: 720px) {
+    .path { grid-template-columns: minmax(0, 1fr); margin-top: 40px; padding: 0 0 0 28px; }
+    .path::before, .path::after { width: 3px; height: 100%; }
   }
 
-  /* Bento features */
-  .bento { display: grid; grid-template-columns: repeat(6, 1fr); gap: 16px; }
-  .feat { padding: 26px; position: relative; overflow: hidden; transition: transform .2s ease, border-color .2s ease; }
-  .feat:hover { transform: translateY(-3px); border-color: var(--border-strong); }
-  .feat .ic { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; margin-bottom: 16px; background: var(--surface-2); border: 1px solid var(--border); }
-  .feat .ic svg { width: 22px; height: 22px; color: var(--accent-text); }
-  .feat h3 { margin: 0 0 8px; font-size: 1.12rem; letter-spacing: -0.01em; }
-  .feat p { margin: 0; color: var(--muted); font-size: 15px; }
-  .feat p code { white-space: nowrap; }
-  .span-3 { grid-column: span 3; } .span-2 { grid-column: span 2; } .span-4 { grid-column: span 4; }
-  .feat.big { background: linear-gradient(160deg, rgba(61, 220, 132, 0.12), rgba(139, 92, 246, 0.08) 60%, transparent), var(--surface); }
-  .kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin-top: 16px; font-size: 13.5px; }
-  .kv dt { color: var(--faint); } .kv dd { margin: 0; font-family: ui-monospace, "SF Mono", Menlo, monospace; color: var(--text); }
-  @media (max-width: 420px) { .kv { grid-template-columns: 1fr; gap: 0; } .kv dd { margin-bottom: 8px; } }
-  @media (max-width: 900px) { .span-3, .span-2, .span-4 { grid-column: span 6; } }
+  .steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 40px 28px; margin-top: 56px; }
+  .steps li { border-top: 1px solid var(--line-strong); padding-top: 18px; }
+  .n { display: block; font-size: clamp(2.6rem, 4.6vw, 3.6rem); line-height: 1; letter-spacing: -0.04em; margin-bottom: 28px; }
+  .steps p { margin-top: 8px; font-size: 0.97rem; color: var(--muted); }
+  .steps code { overflow-wrap: anywhere; color: var(--text); }
+  @media (max-width: 900px) { .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } .n { margin-bottom: 16px; } }
+  @media (max-width: 520px) { .steps { grid-template-columns: minmax(0, 1fr); gap: 32px; } }
 
-  /* Steps */
-  .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; counter-reset: step; list-style: none; padding: 0; margin: 0; }
-  @media (max-width: 900px) { .steps { grid-template-columns: 1fr 1fr; } }
-  @media (max-width: 560px) { .steps { grid-template-columns: 1fr; } }
-  .step { padding: 24px; }
-  .step::before {
-    counter-increment: step; content: counter(step);
-    display: grid; place-items: center; width: 36px; height: 36px; border-radius: 11px; margin-bottom: 16px;
-    font-weight: 800; color: var(--on-accent); background: var(--grad);
+  /* Tables */
+  .scroll { overflow-x: auto; margin-top: 48px; }
+  table { width: 100%; min-width: 680px; border-collapse: separate; border-spacing: 0; font-size: 0.97rem; }
+  th, td { padding: 17px 20px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+  thead th { font-size: 0.92rem; font-weight: 600; color: var(--muted); border-bottom-color: var(--line-strong); }
+  tbody th { width: 27%; padding-left: 0; font-weight: 500; }
+  td { color: var(--muted); }
+  .us { background: var(--tint); color: var(--text); }
+  thead .us { color: var(--accent); }
+  .y::before, .x::before { display: inline-block; width: 1.5em; font-weight: 700; }
+  .y::before { content: "\2713"; content: "\2713" / ""; color: var(--accent); }
+  .x::before { content: "\2715"; content: "\2715" / ""; }
+  @media (max-width: 720px) {
+    table { min-width: 600px; }
+    th, td { padding: 14px; }
+    tbody th, thead th:first-child { position: sticky; left: 0; width: 132px; min-width: 132px; padding-left: 0; background: var(--bg); }
   }
-  .step h3 { margin: 0 0 6px; font-size: 1.05rem; }
-  .step p { margin: 0; color: var(--muted); font-size: 14.5px; }
-  .step code { font-size: 13px; background: var(--surface-2); padding: 1px 6px; border-radius: 6px; }
 
-  /* Compare */
-  .table-wrap { overflow-x: auto; border-radius: var(--radius); }
-  table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 15px; min-width: 620px; }
-  th, td { padding: 16px 18px; text-align: center; border-bottom: 1px solid var(--border); }
-  @media (max-width: 560px) { th, td { padding: 12px 10px; font-size: 14px; } }
-  thead th { font-size: 14px; color: var(--muted); font-weight: 600; }
-  tbody th { text-align: left; font-weight: 500; color: var(--text); }
-  tr:last-child th, tr:last-child td { border-bottom: 0; }
-  .col-us { background: linear-gradient(180deg, rgba(61, 220, 132, 0.10), rgba(61, 220, 132, 0.04)); }
-  thead .col-us { color: var(--accent-text); border-top-left-radius: 14px; border-top-right-radius: 14px; }
-  .yes, .no, .meh { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; font-weight: 800; font-size: 14px; }
-  .yes { background: rgba(61, 220, 132, 0.16); color: var(--accent-text); }
-  .no { background: rgba(255, 95, 87, 0.14); color: #ff8a84; }
-  .meh { background: rgba(254, 188, 46, 0.16); color: #d99a0f; }
-  @media (prefers-color-scheme: light) { .no { color: #b42318; } .meh { color: #9a6700; } }
-  .note { color: var(--faint); font-size: 13px; display: block; margin-top: 4px; }
-
-  /* FAQ */
-  .faq { max-width: 820px; margin: 0 auto; display: grid; gap: 12px; }
-  details { padding: 4px 22px; }
-  summary {
-    list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 16px;
-    font-weight: 600; font-size: 1.04rem; padding: 16px 0; min-height: 44px;
-  }
+  /* Questions */
+  summary { display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 44px; list-style: none; cursor: pointer; font-weight: 600; }
   summary::-webkit-details-marker { display: none; }
-  summary::after {
-    content: ""; flex: none; width: 10px; height: 10px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted);
-    transform: rotate(45deg) translateY(-3px); transition: transform .2s ease;
-  }
-  details[open] summary::after { transform: rotate(-135deg) translateY(-2px); }
-  details p { margin: 0 0 18px; color: var(--muted); }
+  summary::after { content: ""; flex: none; width: 9px; height: 9px; margin-right: 4px; border: solid var(--muted); border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg); transition: transform 0.4s var(--ease); }
+  [open] > summary::after { transform: translateY(2px) rotate(-135deg); }
+  .faq > details { padding: 12px 0; }
+  .faq p { padding: 4px 40px 14px 0; color: var(--muted); }
 
-  /* Final CTA */
-  .final { margin-top: clamp(64px, 9vw, 110px); padding: clamp(40px, 6vw, 64px); text-align: center; position: relative; overflow: hidden; }
-  .final::before {
-    content: ""; position: absolute; inset: 0; z-index: -1;
-    background: radial-gradient(60% 80% at 50% 0%, rgba(61, 220, 132, 0.18), transparent 70%), radial-gradient(50% 70% at 90% 100%, rgba(139, 92, 246, 0.18), transparent 70%);
-  }
-  .final h2 { margin-bottom: 10px; }
-  .final p { color: var(--muted); margin: 0 auto 26px; max-width: 560px; }
+  .end { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 32px clamp(32px, 6vw, 88px); align-items: end; }
+  .end h2 { font-size: clamp(2.2rem, 6vw, 4.75rem); line-height: 1; letter-spacing: -0.04em; }
+  .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 24px; }
+  .btn { display: inline-flex; align-items: center; min-height: 48px; padding: 0 22px; border: 1px solid var(--line-strong); border-radius: 8px; font-weight: 600; text-decoration: none; transition: background 0.25s, border-color 0.25s; }
+  .btn:hover { border-color: var(--text); }
+  .btn.solid { background: var(--text); border-color: var(--text); color: var(--bg); }
+  .btn.solid:hover { background: transparent; color: var(--text); }
+  @media (max-width: 820px) { .end { grid-template-columns: minmax(0, 1fr); } }
 
-  footer { margin-top: 72px; padding: 32px 0 44px; border-top: 1px solid var(--border); color: var(--faint); font-size: 14px; }
-  footer .wrap { display: flex; flex-wrap: wrap; gap: 14px 28px; justify-content: space-between; align-items: center; }
-  footer nav { display: flex; flex-wrap: wrap; gap: 6px 18px; }
-  footer a { text-decoration: none; color: var(--muted); min-height: 32px; display: inline-flex; align-items: center; }
-  footer a:hover { color: var(--text); }
-  footer small { display: block; max-width: 520px; }
+  footer { margin-top: clamp(88px, 12vw, 168px); padding: 28px 0 48px; border-top: 1px solid var(--line); font-size: 0.92rem; color: var(--muted); }
+  footer .wrap { display: flex; flex-wrap: wrap; gap: 20px 48px; justify-content: space-between; }
+  footer nav { display: flex; flex-wrap: wrap; gap: 0 22px; }
+  footer nav a { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; }
+  footer nav a:hover { color: var(--text); }
+  footer small { max-width: 44em; font-size: 0.86rem; }
 
-  /* Reveal on scroll (only when JS runs and motion is allowed) */
-  @media (prefers-reduced-motion: reduce) {
-    .btn, .feat, .copy, summary::after { transition: none; }
-    .btn:hover, .feat:hover, .copy:active { transform: none; }
+  @media (prefers-reduced-motion: no-preference) {
+    /* The cable plugs in once, then the phone's switch turns on. */
+    .draw { stroke-dasharray: 1; stroke-dashoffset: 0; animation: draw 1.5s var(--ease) 0.15s backwards; }
+    .on { animation: on 0.5s var(--ease) 1.15s backwards; }
+    @keyframes draw { from { stroke-dashoffset: 1; } }
+    @keyframes on { from { opacity: 0; } }
+    @supports (animation-timeline: view()) {
+      .path::after { animation: fill-x linear both; animation-timeline: view(); animation-range: entry 60% cover 50%; }
+      @keyframes fill-x { from { transform: scaleX(0); } }
+      @media (max-width: 720px) {
+        .path::after { animation-name: fill-y; }
+        @keyframes fill-y { from { transform: scaleY(0); } }
+      }
+    }
   }
-  @media screen and (prefers-reduced-motion: no-preference) {
-    .js .reveal { opacity: 0; transform: translateY(18px); transition: opacity .7s ease, transform .7s ease; }
-    .js .reveal.in { opacity: 1; transform: none; }
-  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 <script>document.documentElement.classList.add("js");</script>
 </head>
 <body>
-<div class="bg" aria-hidden="true"></div>
-
-<header class="nav">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
   <div class="wrap">
-    <a class="brand" href="#top" aria-label="usb-android-tethering home">
-      <span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="#04120a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="9" rx="2"/><path d="M9 12v5h6v-5M12 17v4"/></svg></span>
+    <a class="brand" href="#main" aria-label="usb-android-tethering, top of page">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="2" width="14" height="10" rx="2.5"/><path d="M9 12v4h6v-4M12 16v6" stroke="var(--accent)"/></svg>
       usb-android-tethering
     </a>
-    <nav class="nav-links" aria-label="Primary">
-      <a class="hide-sm" href="#how">How it works</a>
-      <a class="hide-sm" href="#features">Features</a>
-      <a class="hide-sm" href="#install">Install</a>
-      <a class="hide-sm" href="#faq">FAQ</a>
-      <a class="gh" href="https://github.com/frosty-universe/usb-android-tethering">
-        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
-        GitHub
-      </a>
+    <nav aria-label="Primary">
+      <a href="#how">How it works</a>
+      <a href="#features">Features</a>
+      <a href="#install">Set up</a>
+      <a href="#faq">FAQ</a>
+      <a href="https://github.com/frosty-universe/usb-android-tethering">GitHub</a>
     </nav>
   </div>
 </header>
 
-<main id="top">
-  <!-- ===================== Hero ===================== -->
+<main id="main">
   <div class="hero wrap">
-    <a class="pill" href="https://github.com/frosty-universe/usb-android-tethering/releases/latest"><b>v0.3.0</b> Free &amp; open source · Apple Silicon + Intel</a>
-    <h1>Android USB tethering, <span class="grad-text">native on your Mac.</span></h1>
-    <p class="lead">
-      Plug in your phone, turn on USB tethering, and you're online. <strong>usb-android-tethering</strong> is a free
-      <strong>HoRNDIS alternative</strong> for macOS 27 Golden Gate through macOS 11, on Apple silicon and Intel Macs. It turns your
-      phone into a <strong>real Ethernet adapter</strong>, so your VPN keeps working. No kernel extension.
-    </p>
-
-    <div class="install-stack" id="install-box">
-      <div>
-        <p class="install-kicker">Recommended: Homebrew</p>
-        <div class="install" id="install-brew" role="group" aria-label="Recommended Homebrew installation">
-          <div class="install-inner">
-            <code id="brew-cmd"><span class="prompt" aria-hidden="true">$</span>brew install frosty-universe/usb-android-tethering/usb-android-tethering &amp;&amp; sudo usb-android-tethering install</code>
-            <button class="copy" type="button" data-copy="brew-cmd" aria-label="Copy Homebrew install command">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
-              <span>Copy</span>
-            </button>
-          </div>
+    <h1>Android USB tethering, native on your Mac.</h1>
+    <div class="hero-grid">
+      <p class="lead muted">
+        Plug in your phone, turn on USB tethering, and you're online. <strong>usb-android-tethering</strong> is a free
+        <strong>HoRNDIS alternative</strong> for macOS 27 Golden Gate through macOS 11, on Apple silicon and Intel Macs. It turns your
+        phone into a <strong>real Ethernet adapter</strong>, so your VPN keeps working. No kernel extension.
+      </p>
+      <div id="install-box">
+        <p class="label" id="brew-label">Install with Homebrew</p>
+        <div class="cmd" id="install-brew" role="group" aria-labelledby="brew-label">
+          <code id="brew-cmd">brew install frosty-universe/usb-android-tethering/usb-android-tethering &amp;&amp; sudo usb-android-tethering install</code>
+          <button class="copy" type="button" data-copy="brew-cmd" aria-label="Copy Homebrew install command">Copy</button>
         </div>
-      </div>
-      <div>
-        <p class="install-kicker">Script, if Rust 1.88+ is installed</p>
-        <div class="install">
-          <div class="install-inner">
-            <code id="install-cmd"><span class="prompt" aria-hidden="true">$</span>curl -fsSL https://raw.githubusercontent.com/frosty-universe/usb-android-tethering/main/install.sh | sh</code>
-            <button class="copy" type="button" data-copy="install-cmd" aria-label="Copy source install command">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
-              <span>Copy</span>
-            </button>
+        <p class="fine">The driver is built on your Mac from the tagged source, not downloaded as a binary. macOS asks for your password once, to install the service.</p>
+        <details class="alt">
+          <summary>Already have Rust 1.88 or newer? Use the script</summary>
+          <div class="cmd" role="group" aria-label="Install with the script">
+            <code id="install-cmd">curl -fsSL https://raw.githubusercontent.com/frosty-universe/usb-android-tethering/main/install.sh | sh</code>
+            <button class="copy" type="button" data-copy="install-cmd" aria-label="Copy source install command">Copy</button>
           </div>
-        </div>
+          <p class="fine">It does the same source build with your own <code>cargo</code>. It does not add the command to your <code>PATH</code>: run it as <code style="overflow-wrap:anywhere">/Library/PrivilegedHelperTools/usb-android-tethering</code>.</p>
+        </details>
+        <p class="sr-only" id="copy-status" role="status"></p>
       </div>
     </div>
-    <p class="sr-only" id="copy-status" role="status"></p>
-    <p class="install-note">Neither path downloads a prebuilt binary. Homebrew builds the tagged source. The script does the same build when <code>cargo</code> is already on the Mac. macOS asks for your password once, to install the service. The script does not add the command to your <code>PATH</code>: run it as <code style="overflow-wrap:anywhere">/Library/PrivilegedHelperTools/usb-android-tethering</code>.</p>
 
-    <div class="cta-row">
-      <a class="btn primary" href="https://github.com/frosty-universe/usb-android-tethering">
-        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.5l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.3 6.1 20.6l1.3-6.6L2.5 9.4l6.6-.8z"/></svg>
-        Star on GitHub
-      </a>
-      <a class="btn" href="#install-brew">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 21h16"/></svg>
-        Install with Homebrew
-      </a>
+    <div class="rig">
+      <svg class="long" viewBox="0 0 316 480" fill="none" aria-hidden="true">
+        <rect x="21.5" y="1.5" width="185" height="358" rx="30" fill="var(--raised)" stroke="var(--line-strong)" stroke-width="1.5"/>
+        <circle cx="114" cy="24" r="4" fill="var(--cable)"/>
+        <path d="M42 132h144M42 180h144" stroke="var(--line)"/>
+        <text x="42" y="161">USB tethering</text>
+        <rect x="152" y="146" width="34" height="20" rx="10" fill="var(--cable)"/>
+        <g class="on"><rect x="152" y="146" width="34" height="20" rx="10" fill="var(--accent)"/><circle cx="176" cy="156" r="7" fill="var(--raised)"/></g>
+        <rect x="42" y="76" width="78" height="9" rx="4.5" fill="var(--cable)"/>
+        <rect x="42" y="102" width="112" height="6" rx="3" fill="var(--line)"/>
+        <rect x="42" y="204" width="96" height="6" rx="3" fill="var(--line)"/>
+        <rect x="42" y="220" width="64" height="6" rx="3" fill="var(--line)"/>
+        <path d="M114 384v20a68 68 0 0 0 136 0V244a44 44 0 0 1 22-38 44 44 0 0 1 16-5" stroke="var(--cable)" stroke-width="7"/>
+        <path class="live draw" pathLength="1" d="M114 384v20a68 68 0 0 0 136 0V244a44 44 0 0 1 22-38 44 44 0 0 1 16-5" stroke-width="2"/>
+        <rect x="103" y="360" width="22" height="26" rx="4" fill="var(--cable)"/>
+        <rect x="286" y="189" width="30" height="24" rx="4" fill="var(--cable)"/>
+      </svg>
+      <svg class="short" viewBox="0 0 220 190" fill="none" aria-hidden="true">
+        <path d="M1.5 0v66a24 24 0 0 0 24 24h149a24 24 0 0 0 24-24V0" fill="var(--raised)" stroke="var(--line-strong)" stroke-width="1.5"/>
+        <text x="22" y="43">USB tethering</text>
+        <rect x="142" y="28" width="34" height="20" rx="10" fill="var(--cable)"/>
+        <g class="on"><rect x="142" y="28" width="34" height="20" rx="10" fill="var(--accent)"/><circle cx="166" cy="38" r="7" fill="var(--raised)"/></g>
+        <path d="M100 114v54" stroke="var(--cable)" stroke-width="7"/>
+        <path class="live draw" pathLength="1" d="M100 114v54" stroke-width="2"/>
+        <rect x="89" y="90" width="22" height="26" rx="4" fill="var(--cable)"/>
+        <rect x="88" y="164" width="24" height="26" rx="4" fill="var(--cable)"/>
+      </svg>
+      <figure class="term">
+        <figcaption>Example session in Terminal</figcaption>
+<pre tabindex="0" role="region" aria-label="Example terminal output"><b>$ sudo usb-android-tethering install</b>
+<i>…</i>
+<i>2026-12-31 09:41:02.118</i> <em>INFO</em>  "USB Android Tethering" was added to System Settings → Network
+
+<b>$ usb-android-tethering status</b>
+<i>Background service:</i> installed, running (pid 4127)
+<i>Tether:            </i> <em>online</em> for 12s (pid 4127)
+<i>Interface:         </i> feth7070 (primary network)
+<i>Address:           </i> 192.168.211.47 via 192.168.211.44  DNS 192.168.211.44
+<i>Traffic:           </i> ↓ 18.4 MB  ↑ 1.2 MB
+<i>Primary network:   </i> feth7070
+<i>Phone:             </i> 04e8:6863 "SAMSUNG_Android" RNDIS (bus 1 addr 4, ctrl if 0, data if 1)</pre>
+      </figure>
     </div>
-
-    <ul class="trust" aria-label="Highlights">
-      <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Apple silicon &amp; Intel</li>
-      <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Works with VPNs</li>
-      <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>No kernel extension</li>
-      <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>MIT / Apache-2.0</li>
-    </ul>
-
-    <figure class="terminal reveal" aria-label="Example terminal session">
-      <div class="term-bar" aria-hidden="true"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span><span class="term-title">zsh — usb-android-tethering</span></div>
-<pre class="term-body mono" tabindex="0" aria-label="Example terminal output"><span class="t-p">~ ❯</span> <span class="t-c">sudo usb-android-tethering install</span>
-<span class="t-m">…</span>
-<span class="t-m">2026-12-23 09:41:02.118</span> <span class="t-ok">INFO</span>  "USB Android Tethering" was added to System Settings → Network
-
-<span class="t-p">~ ❯</span> <span class="t-c">usb-android-tethering status</span>
-<span class="t-k">Background service:</span> installed, running (pid 4127)
-<span class="t-k">Tether:            </span> <span class="t-ok">online</span> for 12s (pid 4127)
-<span class="t-k">Interface:         </span> <span class="t-v">feth7070</span> <span class="t-m">(primary network)</span>
-<span class="t-k">Address:           </span> 192.168.211.47 via 192.168.211.44  DNS 192.168.211.44
-<span class="t-k">Traffic:           </span> ↓ 18.4 MB  ↑ 1.2 MB
-<span class="t-k">Primary network:   </span> feth7070
-<span class="t-k">Phone:             </span> 04e8:6863 "SAMSUNG_Android" <span class="t-v">RNDIS</span> (bus 1 addr 4, ctrl if 0, data if 1)
-<span class="t-p">~ ❯</span> <span class="cursor" aria-hidden="true"></span></pre>
-    </figure>
   </div>
 
-  <!-- ===================== Why ===================== -->
-  <section id="why" class="wrap reveal" aria-labelledby="why-h">
-    <span class="eyebrow">The problem</span>
-    <h2 id="why-h">Why Android USB tethering doesn't work on a Mac</h2>
-    <p class="section-lead">Most Android phones tether over RNDIS, a Microsoft protocol macOS has never supported. The workarounds each break something.</p>
-    <div class="split">
-      <div class="glass">
-        <span class="tag bad">Before</span>
-        <h3>Kernel extensions and tunnels</h3>
-        <p>The <strong>HoRNDIS</strong> kernel extension no longer loads on current macOS, and on Apple Silicon any kext means lowering your Mac's boot security. Tools that use a tunnel (<code>utun</code>) interface work, but VPN apps often ignore tunnel interfaces.</p>
+  <section id="why" class="wrap cols" aria-labelledby="why-h">
+    <div class="stick">
+      <h2 id="why-h">Why Android USB tethering doesn't work on a Mac</h2>
+      <p class="intro">Most Android phones tether over RNDIS, a Microsoft protocol macOS has never supported. The workarounds each break something.</p>
+    </div>
+    <div class="rows">
+      <div>
+        <h3>Kernel extensions no longer load</h3>
+        <p class="muted">The <strong>HoRNDIS</strong> kernel extension no longer loads on current macOS, and on Apple Silicon any kext means lowering your Mac's boot security.</p>
       </div>
-      <div class="glass">
-        <span class="tag good">With usb-android-tethering</span>
-        <h3>A real Ethernet adapter</h3>
-        <p>A userspace driver presents your phone to macOS as genuine <strong>wired Ethernet</strong>, listed in System Settings like a USB dongle. macOS handles DHCP, routes and DNS, and your VPN runs over it as usual.</p>
+      <div>
+        <h3>Tunnels get ignored</h3>
+        <p class="muted">Tools that use a tunnel (<code>utun</code>) interface work, but VPN apps often ignore tunnel interfaces.</p>
+      </div>
+      <div>
+        <h3>A real Ethernet adapter just works</h3>
+        <p class="muted">A userspace driver presents your phone to macOS as genuine <strong>wired Ethernet</strong>, listed in System Settings like a USB dongle. macOS handles DHCP, routes and DNS, and your VPN runs over it as usual.</p>
       </div>
     </div>
   </section>
 
-  <!-- ===================== How it works ===================== -->
-  <section id="how" class="wrap reveal" aria-labelledby="how-h">
-    <div class="center">
-      <span class="eyebrow">How it works</span>
-      <h2 id="how-h">From your phone to your VPN, no kernel code</h2>
-      <p class="section-lead">The driver runs in userspace and bridges the phone's USB network function to a virtual Ethernet interface that macOS treats like hardware.</p>
-    </div>
-    <div class="flow glass" role="list">
-      <div class="node" role="listitem"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg></div><b>Android phone</b><span>USB tethering on</span></div>
-      <div class="link" aria-hidden="true"></div>
-      <div class="node hl" role="listitem"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h16M4 16h16M8 4v16M16 4v16"/></svg></div><b>Userspace driver</b><span>RNDIS · NCM · ECM</span></div>
-      <div class="link" aria-hidden="true"></div>
-      <div class="node" role="listitem"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 17v3M12 17v3M17 17v3"/></svg></div><b>Ethernet adapter</b><span>macOS + your VPN</span></div>
-    </div>
-  </section>
-
-  <!-- ===================== Features ===================== -->
-  <section id="features" class="wrap reveal" aria-labelledby="features-h">
-    <span class="eyebrow">Features</span>
-    <h2 id="features-h">Everything you'd expect from a built-in driver</h2>
-    <p class="section-lead">Built in Rust for reliability, and designed to disappear into the background.</p>
-    <div class="bento">
-      <article class="glass feat big span-4">
-        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 17v3M12 17v3M17 17v3"/></svg></div>
-        <h3>Just like a physical adapter</h3>
-        <p>Apps and VPN clients can't tell it apart from a USB Ethernet dongle.</p>
-        <dl class="kv">
-          <dt>Network framework</dt><dd>wiredEthernet · primary</dd>
-          <dt>System Settings</dt><dd>"USB Android Tethering" · DHCP</dd>
-          <dt>Kernel</dt><dd>Ethernet interface with MAC &amp; ARP</dd>
-        </dl>
-      </article>
-      <article class="glass feat span-2">
-        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 4v5c0 4.5-3.2 8.3-8 9-4.8-.7-8-4.5-8-9V7z"/></svg></div>
-        <h3>VPN-compatible</h3>
-        <p>Your VPN runs over it like any wired network. IPv4-only bridging means no IPv6 leaks.</p>
-      </article>
-      <article class="glass feat span-2">
-        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg></div>
-        <h3>RNDIS, NCM and ECM phones</h3>
-        <p>RNDIS (Samsung, Xiaomi, OnePlus, Motorola…) plus CDC-NCM/ECM (Pixel 6+) when macOS doesn't claim the phone.</p>
-      </article>
-      <article class="glass feat span-2">
-        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7M21 4v5h-5"/></svg></div>
-        <h3>Plug and play</h3>
-        <p>Starts at boot, connects on plug-in, reconnects after sleep, and recovers from crashes by itself.</p>
-      </article>
-      <article class="glass feat span-2">
-        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg></div>
-        <h3>Featherweight</h3>
-        <p>Async USB I/O, kernel packet filter, about 7 MB of memory, and no polling when idle.</p>
-      </article>
-      <article class="glass feat span-3">
-        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div>
-        <h3>Safe by design</h3>
-        <p>No kernel code and no security changes. Install builds the tagged source, and <code>uninstall --purge</code> removes every trace.</p>
-      </article>
-      <article class="glass feat span-3">
-        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 17l6-6-6-6M12 19h8"/></svg></div>
-        <h3>Scriptable CLI</h3>
-        <p><code>status</code> and <code>devices</code> with <code>--json</code>, rotated logs, stable exit codes, and a one-command installer.</p>
-      </article>
-    </div>
-  </section>
-
-  <!-- ===================== Steps ===================== -->
-  <section id="install" class="wrap reveal" aria-labelledby="install-h">
-    <span class="eyebrow">Get started</span>
-    <h2 id="install-h">How to use Android USB tethering on a Mac</h2>
-    <p class="section-lead">Four steps, about a minute. Samsung: Settings → Connections → Mobile Hotspot and Tethering. Pixel: Settings → Network &amp; internet → Hotspot &amp; tethering.</p>
-    <ol class="steps">
-      <li class="glass step"><h3>Install with Homebrew</h3><p>Copy the recommended Homebrew command above. Enter your password once when installing the service.</p></li>
-      <li class="glass step"><h3>Connect</h3><p>Plug the phone in with a USB <em>data</em> cable. Charge-only cables don't work.</p></li>
-      <li class="glass step"><h3>Turn on USB tethering</h3><p>On the phone, search Settings for "USB tethering" and switch it on.</p></li>
-      <li class="glass step"><h3>You're online</h3><p>Check with <code>usb-android-tethering status</code>. Unplug and you're back on Wi-Fi.</p></li>
+  <section id="how" class="wrap" aria-labelledby="how-h">
+    <h2 id="how-h">From your phone to your VPN, no kernel code</h2>
+    <p class="intro">The driver runs in userspace and bridges the phone's USB network function to a virtual Ethernet interface that macOS treats like hardware.</p>
+    <ol class="path">
+      <li><h3>Android phone</h3><p>USB tethering is on. The phone speaks RNDIS, NCM or ECM over the cable.</p></li>
+      <li><h3>Userspace driver</h3><p>Takes Ethernet frames out of the USB transfers, and packs replies back in.</p></li>
+      <li><h3>Ethernet adapter</h3><p>What macOS sees. Apps and your VPN use it like any wired network.</p></li>
     </ol>
   </section>
 
-  <!-- ===================== Compare ===================== -->
-  <section id="compare" class="wrap reveal" aria-labelledby="compare-h">
-    <div class="center">
-      <span class="eyebrow">Compare</span>
-      <h2 id="compare-h">HoRNDIS vs. tunnel-based tools vs. <span class="nowrap">usb-android-tethering</span></h2>
+  <section id="features" class="wrap cols" aria-labelledby="features-h">
+    <div class="stick">
+      <h2 id="features-h">Everything you'd expect from a built-in driver</h2>
+      <p class="intro">Built in Rust for reliability, and designed to disappear into the background.</p>
     </div>
-    <div class="glass table-wrap" role="region" aria-labelledby="compare-h" tabindex="0">
+    <div class="rows">
+      <div class="lit">
+        <h3>Just like a physical adapter</h3>
+        <p class="muted">Apps and VPN clients can't tell it apart from a USB Ethernet dongle.</p>
+        <dl class="facts">
+          <dt>Network framework</dt><dd>wiredEthernet, primary</dd>
+          <dt>System Settings</dt><dd>"USB Android Tethering", DHCP</dd>
+          <dt>Kernel</dt><dd>Ethernet interface with MAC &amp; ARP</dd>
+        </dl>
+      </div>
+      <div class="row"><h3>VPN-compatible</h3><p class="muted">Your VPN runs over it like any wired network. IPv4-only bridging means no IPv6 leaks.</p></div>
+      <div class="row"><h3>RNDIS, NCM and ECM phones</h3><p class="muted">RNDIS (Samsung, Xiaomi, OnePlus, Motorola…) plus CDC-NCM/ECM (Pixel 6+) when macOS doesn't claim the phone.</p></div>
+      <div class="row"><h3>Plug and play</h3><p class="muted">Starts at boot, connects on plug-in, reconnects after sleep, and recovers from crashes by itself.</p></div>
+      <div class="row"><h3>Featherweight</h3><p class="muted">Async USB I/O, kernel packet filter, about 7 MB of memory, and no polling when idle.</p></div>
+      <div class="row"><h3>Safe by design</h3><p class="muted">No kernel code and no security changes. Install builds the tagged source, and <code>uninstall --purge</code> removes the service, the installed binary and the log.</p></div>
+      <div class="row"><h3>Scriptable</h3><p class="muted"><code>status</code> and <code>devices</code> with <code>--json</code>, rotated logs, stable exit codes, and a one-command installer.</p></div>
+    </div>
+  </section>
+
+  <section id="install" class="wrap" aria-labelledby="install-h">
+    <h2 id="install-h">How to use Android USB tethering on a Mac</h2>
+    <ol class="steps">
+      <li><span class="n" aria-hidden="true">1</span><h3>Install with Homebrew</h3><p>Copy the <a href="#install-box">Homebrew command</a> above. Enter your password once when installing the service.</p></li>
+      <li><span class="n" aria-hidden="true">2</span><h3>Connect</h3><p>Plug the phone in with a USB <em>data</em> cable. Charge-only cables don't work.</p></li>
+      <li><span class="n" aria-hidden="true">3</span><h3>Turn on USB tethering</h3><p>On the phone, search Settings for "USB tethering". Samsung: Connections → Mobile Hotspot and Tethering. Pixel: Network &amp; internet → Hotspot &amp; tethering.</p></li>
+      <li><span class="n" aria-hidden="true">4</span><h3>You're online</h3><p>Check with <code>usb-android-tethering status</code>. Unplug and you're back on Wi-Fi.</p></li>
+    </ol>
+  </section>
+
+  <section id="compare" class="wrap" aria-labelledby="compare-h">
+    <h2 id="compare-h">HoRNDIS vs. tunnel-based tools vs. usb-android-tethering</h2>
+    <div class="scroll" role="region" aria-labelledby="compare-h" tabindex="0">
       <table>
         <thead>
-          <tr><th scope="col"><span class="sr-only">Capability</span></th><th scope="col">HoRNDIS (kext)</th><th scope="col">Tunnel-based (<code>utun</code>)</th><th scope="col" class="col-us">usb-android-tethering</th></tr>
+          <tr><th scope="col"><span class="sr-only">Capability</span></th><th scope="col">HoRNDIS (kext)</th><th scope="col">Tunnel-based (<code>utun</code>)</th><th scope="col" class="us">usb-android-tethering</th></tr>
         </thead>
         <tbody>
-          <tr><th scope="row">Current macOS &amp; Apple Silicon</th><td><span class="no" role="img" aria-label="No">✕</span></td><td><span class="yes" role="img" aria-label="Yes">✓</span></td><td class="col-us"><span class="yes" role="img" aria-label="Yes">✓</span></td></tr>
-          <tr><th scope="row">No boot-security downgrade</th><td><span class="no" role="img" aria-label="No">✕</span></td><td><span class="yes" role="img" aria-label="Yes">✓</span></td><td class="col-us"><span class="yes" role="img" aria-label="Yes">✓</span></td></tr>
-          <tr><th scope="row">Seen as wired Ethernet</th><td><span class="yes" role="img" aria-label="Yes">✓</span></td><td><span class="no" role="img" aria-label="No">✕</span></td><td class="col-us"><span class="yes" role="img" aria-label="Yes">✓</span></td></tr>
-          <tr><th scope="row">VPN apps can run over it</th><td><span class="yes" role="img" aria-label="Yes">✓</span></td><td><span class="meh" role="img" aria-label="Often ignored">!</span><span class="note">often ignored</span></td><td class="col-us"><span class="yes" role="img" aria-label="Yes">✓</span></td></tr>
-          <tr><th scope="row">RNDIS and CDC-NCM/ECM phones</th><td><span class="meh" role="img" aria-label="RNDIS only">!</span><span class="note">RNDIS only</span></td><td><span class="meh" role="img" aria-label="Varies">?</span><span class="note">varies</span></td><td class="col-us"><span class="yes" role="img" aria-label="Yes">✓</span></td></tr>
+          <tr><th scope="row">Current macOS &amp; Apple Silicon</th><td class="x">No</td><td class="y">Yes</td><td class="us y">Yes</td></tr>
+          <tr><th scope="row">No boot-security downgrade</th><td class="x">No</td><td class="y">Yes</td><td class="us y">Yes</td></tr>
+          <tr><th scope="row">Seen as wired Ethernet</th><td class="y">Yes</td><td class="x">No</td><td class="us y">Yes</td></tr>
+          <tr><th scope="row">VPN apps can run over it</th><td class="y">Yes</td><td>Often ignored</td><td class="us y">Yes</td></tr>
+          <tr><th scope="row">RNDIS and CDC-NCM/ECM phones</th><td>RNDIS only</td><td>Varies</td><td class="us y">Yes</td></tr>
         </tbody>
       </table>
     </div>
   </section>
 
-  <!-- ===================== TetherKit ===================== -->
-  <section id="tetherkit" class="wrap reveal" aria-labelledby="tetherkit-h">
-    <div class="center">
-      <span class="eyebrow">Same foundation</span>
-      <h2 id="tetherkit-h">Against <a href="https://github.com/XiaoMiku01/TetherKit">TetherKit</a></h2>
-      <p class="section-lead">TetherKit is also a userspace RNDIS driver on <code>feth</code> and BPF, with no kernel extension. The difference is what sits around that data path.</p>
-    </div>
-    <div class="glass table-wrap" role="region" aria-labelledby="tetherkit-h" tabindex="0">
-      <table class="table-prose">
+  <section id="tetherkit" class="wrap" aria-labelledby="tetherkit-h">
+    <h2 id="tetherkit-h">Compared with <a href="https://github.com/XiaoMiku01/TetherKit">TetherKit</a></h2>
+    <p class="intro">TetherKit is also a userspace RNDIS driver on <code>feth</code> and BPF, with no kernel extension. The difference is what sits around that data path.</p>
+    <div class="scroll" role="region" aria-labelledby="tetherkit-h" tabindex="0">
+      <table>
         <thead>
-          <tr><th scope="col"><span class="sr-only">Point</span></th><th scope="col">TetherKit</th><th scope="col" class="col-us">usb-android-tethering</th></tr>
+          <tr><th scope="col"><span class="sr-only">Point</span></th><th scope="col">TetherKit</th><th scope="col" class="us">usb-android-tethering</th></tr>
         </thead>
         <tbody>
-          <tr><th scope="row">Protocols</th><td>RNDIS only</td><td class="col-us">RNDIS, CDC-NCM, CDC-ECM</td></tr>
-          <tr><th scope="row">Network service</th><td><code>ipconfig set feth0 DHCP</code>. Not listed in System Settings. Lost on reboot.</td><td class="col-us">A SystemConfiguration service named "USB Android Tethering". macOS runs DHCP and DNS. It stays in the service order.</td></tr>
-          <tr><th scope="row">Routing</th><td>Manual default-route change for full-tunnel use</td><td class="col-us">macOS ranks it like a dongle, so a VPN can select it as wired Ethernet</td></tr>
-          <tr><th scope="row">Unattended</th><td>The app or helper has to be started. The GUI is the main interface.</td><td class="col-us"><code>launchd</code> starts it at boot and reconnects on replug</td></tr>
-          <tr><th scope="row">Interface</th><td>SwiftUI app and a CLI</td><td class="col-us">CLI only</td></tr>
-          <tr><th scope="row">macOS</th><td>14 for the app, 13.3 for the CLI</td><td class="col-us">11 and later</td></tr>
-          <tr><th scope="row">Install</th><td>Source build. Published releases are arm64-only and unsigned.</td><td class="col-us">Homebrew builds the tagged source. No executable is attached to the release.</td></tr>
-          <tr><th scope="row">Licence</th><td>MIT</td><td class="col-us">MIT or Apache-2.0</td></tr>
+          <tr><th scope="row">Protocols</th><td>RNDIS only</td><td class="us">RNDIS, CDC-NCM, CDC-ECM</td></tr>
+          <tr><th scope="row">Network service</th><td><code>ipconfig set feth0 DHCP</code>. Not listed in System Settings. Lost on reboot.</td><td class="us">A SystemConfiguration service named "USB Android Tethering". macOS runs DHCP and DNS. It stays in the service order.</td></tr>
+          <tr><th scope="row">Routing</th><td>Manual default-route change for full-tunnel use</td><td class="us">macOS ranks it like a dongle, so a VPN can select it as wired Ethernet</td></tr>
+          <tr><th scope="row">Unattended</th><td>The app or helper has to be started. The GUI is the main interface.</td><td class="us"><code>launchd</code> starts it at boot and reconnects on replug</td></tr>
+          <tr><th scope="row">Interface</th><td>SwiftUI app and a CLI</td><td class="us">CLI only</td></tr>
+          <tr><th scope="row">macOS</th><td>14 for the app, 13.3 for the CLI</td><td class="us">11 and later</td></tr>
+          <tr><th scope="row">Install</th><td>Source build. Published releases are arm64-only and unsigned.</td><td class="us">Homebrew builds the tagged source. No executable is attached to the release.</td></tr>
+          <tr><th scope="row">Licence</th><td>MIT</td><td class="us">MIT or Apache-2.0</td></tr>
         </tbody>
       </table>
     </div>
-    <p class="section-lead follow">No throughput test on the same phone and link has been published, so this page does not rank speed.</p>
+    <p class="fine">No throughput test on the same phone and link has been published, so this page does not rank speed.</p>
   </section>
 
-  <!-- ===================== FAQ ===================== -->
-  <section id="faq" class="wrap reveal" aria-labelledby="faq-h">
-    <div class="center">
-      <span class="eyebrow">FAQ</span>
-      <h2 id="faq-h">Frequently asked questions</h2>
-    </div>
-    <div class="faq">
-      <details class="glass"><summary>How do I use Android USB tethering on a Mac?</summary>
+  <section id="faq" class="wrap cols" aria-labelledby="faq-h">
+    <h2 id="faq-h" class="stick">Frequently asked questions</h2>
+    <div class="rows faq">
+      <details><summary>How do I use Android USB tethering on a Mac?</summary>
         <p>Install usb-android-tethering with one command, connect the phone with a USB data cable, and turn on USB tethering in the phone's settings. The Mac connects within a few seconds and shows the phone as the network "USB Android Tethering".</p></details>
-      <details class="glass"><summary>Does HoRNDIS work on Apple Silicon Macs?</summary>
+      <details><summary>Does HoRNDIS work on Apple Silicon Macs?</summary>
         <p>No. HoRNDIS is a kernel extension; it no longer loads on current macOS, and on Apple Silicon any third-party kernel extension requires lowering the Mac's boot security. usb-android-tethering is a userspace alternative that needs no kernel extension.</p></details>
-      <details class="glass"><summary>Why doesn't my Mac recognize my Android phone's USB tethering?</summary>
+      <details><summary>Why doesn't my Mac recognize my Android phone's USB tethering?</summary>
         <p>Most Android phones tether over RNDIS, a Microsoft protocol that macOS has never supported. usb-android-tethering adds RNDIS support in userspace, and also handles CDC-NCM and CDC-ECM phones that macOS's own driver does not pick up.</p></details>
-      <details class="glass"><summary>Does Android USB tethering work with a VPN on Mac?</summary>
+      <details><summary>Does Android USB tethering work with a VPN on Mac?</summary>
         <p>Yes. usb-android-tethering presents the phone as a genuine Ethernet adapter, which macOS's Network framework reports as wired Ethernet, so VPN apps run over it like over any wired network. Tunnel-based tools create utun interfaces that VPN apps often ignore.</p></details>
-      <details class="glass"><summary>Is it safe and free?</summary>
+      <details><summary>Is it safe and free?</summary>
         <p>It is free and open source (MIT or Apache-2.0). It contains no kernel code and opens no network ports. Releases attach no prebuilt binary: Homebrew, or the install script if Rust is already installed, builds the tagged source. Running uninstall --purge removes the service, installed binary and log.</p></details>
     </div>
   </section>
 
-  <!-- ===================== Final CTA ===================== -->
-  <div class="wrap">
-    <div class="glass final reveal">
-      <h2>Your phone is your Ethernet port now.</h2>
-      <p>Free, open source, and one command away. If it saves you from hunting for a dongle, a star helps others find it.</p>
-      <div class="cta-row">
-        <a class="btn primary" href="https://github.com/frosty-universe/usb-android-tethering">
-          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.5l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.3 6.1 20.6l1.3-6.6L2.5 9.4l6.6-.8z"/></svg>
-          Star on GitHub
-        </a>
-        <a class="btn" href="#install-box">Install now</a>
+  <section class="wrap end" aria-labelledby="end-h">
+    <h2 id="end-h">Your phone is your Ethernet port now.</h2>
+    <div>
+      <p class="muted">Free, open source, and one command away. If it saves you from hunting for a dongle, a star helps others find it.</p>
+      <div class="actions">
+        <a class="btn solid" href="#install-box">Install</a>
+        <a class="btn" href="https://github.com/frosty-universe/usb-android-tethering">Star on GitHub</a>
       </div>
     </div>
-  </div>
+  </section>
 </main>
-
 <footer>
   <div class="wrap">
     <nav aria-label="Footer">
@@ -691,19 +540,17 @@
     <small>Android is a trademark of Google LLC; macOS is a trademark of Apple Inc. Not affiliated with Google, Apple or any phone manufacturer. MIT or Apache-2.0.</small>
   </div>
 </footer>
-
 <script>
-  // Copy buttons (progressive enhancement: the command stays selectable without JavaScript).
-  document.querySelectorAll("button.copy").forEach(function (b) {
-    var label = b.querySelector("span");
+  // Copy buttons. Without JavaScript they are hidden and the command stays selectable.
+  document.querySelectorAll(".copy").forEach(function (b) {
+    var timer, status = document.getElementById("copy-status");
     b.addEventListener("click", function () {
       var el = document.getElementById(b.dataset.copy);
-      var text = el.textContent.replace(/^\s*\$\s*/, "").trim();
-      var status = document.getElementById("copy-status");
       function done(short, spoken) {
-        label.textContent = short;
+        clearTimeout(timer);
+        b.textContent = short;
         status.textContent = spoken;
-        setTimeout(function () { label.textContent = "Copy"; status.textContent = ""; }, 1600);
+        timer = setTimeout(function () { b.textContent = "Copy"; status.textContent = ""; }, 1800);
       }
       // Without clipboard access, select the command so it can be copied by hand.
       function manual() {
@@ -711,18 +558,9 @@
         done("Press \u2318C", "Command selected. Press Command C to copy.");
       }
       if (!navigator.clipboard) return manual();
-      navigator.clipboard.writeText(text).then(function () { done("Copied!", "Command copied."); }, manual);
+      navigator.clipboard.writeText(el.textContent.trim()).then(function () { done("Copied", "Command copied."); }, manual);
     });
   });
-  // Reveal sections as they scroll into view (skipped entirely when motion is reduced).
-  if (window.matchMedia("(prefers-reduced-motion: no-preference)").matches && "IntersectionObserver" in window) {
-    var io = new IntersectionObserver(function (entries) {
-      entries.forEach(function (e) { if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } });
-    }, { rootMargin: "0px 0px -40px 0px" });
-    document.querySelectorAll(".reveal").forEach(function (el) { io.observe(el); });
-  } else {
-    document.querySelectorAll(".reveal").forEach(function (el) { el.classList.add("in"); });
-  }
 </script>
 </body>
 </html>

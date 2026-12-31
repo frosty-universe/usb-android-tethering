@@ -16,7 +16,7 @@ use rusb::{Direction, GlobalContext, TransferType, UsbContext};
 use std::collections::HashMap;
 use std::io::Read;
 use std::process::{Command, Stdio};
-use std::sync::{Mutex, MutexGuard, mpsc};
+use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
 
 /// How long a new NCM/ECM phone is left alone so macOS's native driver can claim it first.
@@ -621,7 +621,7 @@ impl Framing {
 
 /// An opened, initialised tethering function.
 pub struct Device {
-    h: rusb::DeviceHandle<GlobalContext>,
+    h: Arc<rusb::DeviceHandle<GlobalContext>>,
     ctrl_if: u8,
     data_if: u8,
     pub ep_in: u8,
@@ -704,7 +704,7 @@ impl Device {
         // failed attempt doesn't leave the phone half-owned until the USB handle is dropped.
         match Self::configure(&h, f, fallback_mac) {
             Ok((framing, mac)) => Ok(Device {
-                h,
+                h: Arc::new(h),
                 ctrl_if: f.ctrl_if,
                 data_if: f.data_if,
                 ep_in: f.ep_in,
@@ -766,9 +766,9 @@ impl Device {
         Ok((framing, mac))
     }
 
-    /// Raw libusb handle for the asynchronous transfer engine.
-    pub fn raw_handle(&self) -> *mut rusb::ffi::libusb_device_handle {
-        self.h.as_raw()
+    /// The open handle, shared with the asynchronous transfer engine.
+    pub fn raw_handle(&self) -> Arc<rusb::DeviceHandle<GlobalContext>> {
+        self.h.clone()
     }
 
     /// Sends one frame synchronously (setup traffic; the data path uses `usbio::TxPool`).

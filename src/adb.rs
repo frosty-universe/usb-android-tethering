@@ -15,6 +15,7 @@ use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::Ordering;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -175,9 +176,16 @@ fn parse_reply(text: &str) -> Outcome {
         Outcome::Sent
     } else if adb_says("unauthorized") {
         Outcome::Unauthorized
-    } else if ["not found", "offline", "no devices", "still authorizing"]
-        .iter()
-        .any(|w| adb_says(w))
+    } else if [
+        "not found",
+        "offline",
+        "no devices",
+        "still authorizing",
+        "still connecting",
+        "protocol fault",
+    ]
+    .iter()
+    .any(|w| adb_says(w))
     {
         Outcome::NotReady
     } else {
@@ -246,7 +254,8 @@ fn collect(child: &mut Child, deadline: Instant) -> std::io::Result<Option<Strin
                 }
             }
         }
-        let late = Instant::now() >= deadline;
+        // Ctrl+C no longer reaches adb in its own session, so a stop has to end the wait.
+        let late = Instant::now() >= deadline || crate::tether::STOP.load(Ordering::Relaxed);
         if exited && (ready == 0 || late) {
             break;
         }
@@ -270,6 +279,15 @@ fn command(bin: &Path, serial: &str, args: &[&str]) -> Command {
         .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
         // The adb server outlives us: it must not pin the directory `sudo` was run from.
         .current_dir("/");
+    // Its own session, so it has no controlling terminal: the user it runs as could otherwise
+    // type into the shell of whoever ran `sudo`, by TIOCSTI on /dev/tty.
+    // SAFETY: setsid is async-signal-safe, and cannot fail in a just-forked child.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
     cmd
 }
 
@@ -540,6 +558,14 @@ mod tests {
         );
         assert_eq!(parse_reply("adb: device offline\n"), Outcome::NotReady);
         assert_eq!(
+            parse_reply("error: device still connecting\n"),
+            Outcome::NotReady
+        );
+        assert_eq!(
+            parse_reply("error: protocol fault (couldn't read status): Undefined error: 0\n"),
+            Outcome::NotReady
+        );
+        assert_eq!(
             parse_reply("error: device unauthorized.\n"),
             Outcome::Unauthorized
         );
@@ -638,6 +664,20 @@ mod tests {
     fn adb_does_not_inherit_our_working_directory() {
         let cmd = command(Path::new("/bin/adb"), "s", &["get-state"]);
         assert_eq!(cmd.get_current_dir(), Some(Path::new("/")));
+    }
+
+    #[test]
+    fn adb_has_no_controlling_terminal() {
+        // The arguments become `sh -s <serial>`, which waits on stdin while we look at it.
+        let mut child = command(Path::new("/bin/sh"), "x", &[])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let pid = child.id() as libc::pid_t;
+        let session = unsafe { libc::getsid(pid) };
+        drop(child.stdin.take());
+        child.wait().unwrap();
+        assert_eq!(session, pid, "a new session has no terminal");
     }
 
     #[test]

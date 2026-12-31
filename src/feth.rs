@@ -13,6 +13,9 @@ use std::io;
 use std::ops::Range;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::process::Command;
+use std::time::Duration;
+
+use crate::netservice;
 
 /// Fixed unit numbers so a pair left behind by a crash is recognised and removed.
 pub const HOST_UNIT: u32 = 7070;
@@ -28,11 +31,13 @@ pub fn peer_name() -> String {
     format!("feth{PEER_UNIT}")
 }
 
+/// Far beyond what ifconfig needs: connect and stop must not hang on it.
+const IFCONFIG_TIMEOUT: Duration = Duration::from_secs(10);
+
 fn ifconfig(args: &[&str]) -> Result<()> {
-    let out = Command::new("/sbin/ifconfig")
-        .args(args)
-        .output()
-        .context("run ifconfig")?;
+    let mut cmd = Command::new("/sbin/ifconfig");
+    let out = netservice::output_within(cmd.args(args), b"", IFCONFIG_TIMEOUT)
+        .with_context(|| format!("run ifconfig {}", args.join(" ")))?;
     if !out.status.success() {
         bail!(
             "ifconfig {} failed: {}",
@@ -65,8 +70,11 @@ fn set_ifname(ifr: &mut libc::ifreq, name: &str) -> Result<()> {
 pub fn remove_stale() -> bool {
     let mut removed = false;
     for name in [host_name(), peer_name()] {
-        if exists(&name) && ifconfig(&[&name, "destroy"]).is_ok() {
-            removed = true;
+        if exists(&name) {
+            match ifconfig(&[&name, "destroy"]) {
+                Ok(()) => removed = true,
+                Err(e) => log::warn!("{e:#}"),
+            }
         }
     }
     removed
@@ -385,8 +393,7 @@ impl Drop for Feth {
     fn drop(&mut self) {
         drop(self.bpf.take());
         // Destroying the host side removes its addresses and routes too.
-        let _ = ifconfig(&[&self.host, "destroy"]);
-        let _ = ifconfig(&[&self.peer, "destroy"]);
+        remove_stale();
     }
 }
 
@@ -582,7 +589,6 @@ mod macos_tests {
     use std::net::Ipv4Addr;
     use std::sync::mpsc::{self, RecvTimeoutError};
     use std::sync::{Mutex, PoisonError};
-    use std::time::Duration;
 
     const MAC: [u8; 6] = [0x02, 0, 0x5e, 0x10, 0, 0x01];
     const PHONE: [u8; 6] = [0x02, 0, 0x5e, 0x10, 0, 0x02];

@@ -188,7 +188,7 @@ Configuration changes happen a handful of times per session, so the cost of a su
 
 ## Known limitations
 
-- **One phone at a time.** `find_all` returns a list, but `run` takes the first entry (RNDIS before NCM/ECM) and runs a single session. A second tethering phone is ignored until the first is unplugged.
+- **One phone at a time.** `find_all` returns a list, but `run` takes the first entry (RNDIS before NCM/ECM) and runs a single session. A second tethering phone is used only when the first is unplugged or keeps failing.
 - **IPv4 only.** IPv6, IPX, mDNS over IPv6 and every other EtherType are dropped in both directions. There is no IPv6 address, no IPv6 DNS and no IPv6 route on the tether, by design (see [SECURITY.md](../SECURITY.md)).
 - **The NCM/ECM userspace path is unit-tested only.** No phone that macOS declines to claim has been available for hardware testing. RNDIS is verified end to end.
 - **Root is required** to create interfaces, open BPF and edit network preferences. There is no privileged helper split; the whole process runs as root.

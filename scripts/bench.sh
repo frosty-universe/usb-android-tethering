@@ -26,7 +26,7 @@ status_file=/var/run/usb-android-tethering.json
 
 command -v python3 >/dev/null || { print -u2 "python3 is required"; exit 1; }
 # The status file names the daemon; matching process names could pick its `sudo` wrapper.
-pid=$(python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); print(s["pid"] if s["phase"]=="online" else "")' \
+pid=$(python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); print(s["pid"] if s["phase"]=="online" else "")' \
   "$status_file" 2>/dev/null) || pid=""
 # `ps`, not `kill -0`, which fails on a root process. The name check catches a reused PID.
 comm=""
@@ -42,7 +42,7 @@ cpu_seconds() {
     awk -F'[-:]' '{ s = $NF; if (NF > 1) s += 60 * $(NF-1); if (NF > 2) s += 3600 * $(NF-2); if (NF > 3) s += 86400 * $(NF-3); print s }'
 }
 carried_bytes() {
-  python3 -c 'import json,sys; t=json.load(open(sys.argv[1]))["traffic"]; print(t["rx_bytes"]+t["tx_bytes"])' "$status_file"
+  python3 -I -c 'import json,sys; t=json.load(open(sys.argv[1]))["traffic"]; print(t["rx_bytes"]+t["tx_bytes"])' "$status_file"
 }
 # Wait for the next status refresh (at most every 5 s), then sample CPU and counters together.
 sample() {

@@ -1,26 +1,28 @@
 <!doctype html>
-<!-- Source of docs/og-image.png: open at 1280x640 and take a screenshot. Fonts: Inter, JetBrains Mono. -->
+<!-- Source of docs/og-image.png: open at 1280x640 and take a screenshot. Fonts: docs/fonts, Inter, JetBrains Mono. -->
 <meta charset="utf-8">
 <title>og-image</title>
 <style>
+  @font-face { font-family: "Tether Display"; src: url("../docs/fonts/display.woff2"); font-weight: 500; }
   * { box-sizing: border-box; margin: 0; }
-  body { width: 1280px; height: 640px; padding: 72px 80px; color: #eef2f8; font-family: Inter, sans-serif;
-    display: flex; flex-direction: column; justify-content: space-between;
-    background: radial-gradient(900px 520px at 100% 0%, rgba(139,92,246,.30), transparent 70%),
-      radial-gradient(900px 520px at 0% 100%, rgba(61,220,132,.20), transparent 70%), #0a0e17; }
-  h1 { font-size: 68px; font-weight: 800; letter-spacing: -.035em; line-height: 1.05; }
-  h2 { margin-top: 16px; font-size: 38px; font-weight: 700; letter-spacing: -.02em; color: #3ddc84; }
-  p { font-size: 27px; line-height: 1.6; color: #b9c3d4; }
-  code { display: block; padding: 28px 32px; border: 1px solid rgba(255,255,255,.14); border-radius: 18px;
-    background: rgba(0,0,0,.45); color: #eef2f8; font: 500 23px "JetBrains Mono", monospace; white-space: nowrap; }
-  code b { color: #3ddc84; font-weight: 500; }
-  footer { font-size: 24px; color: #a3aec2; }
+  body { position: relative; width: 1280px; height: 640px; padding: 76px 80px 68px; overflow: hidden; background: #0e1110; color: #e9ede9;
+    font-family: Inter, sans-serif; display: flex; flex-direction: column; justify-content: space-between; }
+  h1 { font: 500 86px/1 "Tether Display", sans-serif; letter-spacing: -.04em; }
+  p { font-size: 27px; line-height: 1.5; color: #a5ada7; }
+  code { font: 500 22px "JetBrains Mono", monospace; white-space: nowrap; }
+  svg { position: absolute; right: 0; top: 0; }
 </style>
-<div>
-  <h1>usb-android-tethering</h1>
-  <h2>Android USB tethering for macOS</h2>
-</div>
-<p>Apple silicon + Intel &nbsp;·&nbsp; works with VPNs &nbsp;·&nbsp; no kernel extension<br>
-A real Ethernet adapter &nbsp;·&nbsp; free and open source &nbsp;·&nbsp; HoRNDIS alternative</p>
-<code><b>$</b> brew install frosty-universe/usb-android-tethering/usb-android-tethering</code>
-<footer>github.com/frosty-universe/usb-android-tethering</footer>
+<h1>Android USB<br>tethering, native<br>on your Mac.</h1>
+<p>A real Ethernet adapter that works with VPNs.<br>No kernel extension. Free and open source.</p>
+<code>github.com/frosty-universe/usb-android-tethering</code>
+<svg width="440" height="640" viewBox="0 0 440 640" fill="none">
+  <rect x="121" y="-60" width="230" height="450" rx="38" fill="#151918" stroke="rgba(233,237,233,.3)" stroke-width="2"/>
+  <path d="M147 142h178M147 208h178" stroke="rgba(233,237,233,.13)" stroke-width="1.5"/>
+  <text x="147" y="181" font-size="17" font-weight="500" fill="#e9ede9">USB tethering</text>
+  <rect x="281" y="162" width="44" height="26" rx="13" fill="#3ddc84"/><circle cx="312" cy="175" r="9" fill="#151918"/>
+  <rect x="147" y="72" width="96" height="11" rx="5.5" fill="#39413d"/>
+  <g fill="rgba(233,237,233,.13)"><rect x="147" y="104" width="140" height="8" rx="4"/><rect x="147" y="238" width="118" height="8" rx="4"/><rect x="147" y="260" width="78" height="8" rx="4"/></g>
+  <path d="M236 420v40a100 100 0 0 0 100 100h110" stroke="#39413d" stroke-width="10"/>
+  <path d="M236 420v40a100 100 0 0 0 100 100h110" stroke="#3ddc84" stroke-width="3"/>
+  <rect x="222" y="391" width="28" height="34" rx="5" fill="#39413d"/>
+</svg>
