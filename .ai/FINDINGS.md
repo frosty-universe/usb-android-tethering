@@ -38,6 +38,20 @@ All were found by reading the code; "fixed" means fixed and covered by the check
 | P2 | The installer found missing tools only after the download, and depended on the rate-limited API | "Make the installer check first" |
 | P3 | USB buffers were moved in a way Rust's aliasing model does not allow | "Keep transfer buffers valid across moves" |
 
+## Third round (also in 0.3.0)
+
+Three auditors: local privilege boundary, hostile phone and network, connection and retry logic. Found by reading; none was reported by a user.
+
+| Pri | Finding | Commit subject |
+|---|---|---|
+| P2 | `adb`, run as the console user, kept the controlling terminal of whoever ran `sudo` | "Bound launchctl calls, detach adb from the terminal" |
+| P2 | A hung `launchctl` hung `install` and `uninstall` | same |
+| P2 | After a change of network location the service was missing and DHCP never ran | "Recover from dead ends in connecting and cleanup" |
+| P3 | A failing phone shut out a second; a removed `feth7070` was never recreated; `ifconfig` had no time limit | same |
+| P3 | Release tests ran with a write token | "Bound launchctl calls, detach adb from the terminal" |
+| P3 | USB transfer queues relied on their caller to keep the device handle open | "Keep the USB handle open for as long as transfers use it" |
+| P3 | A phone still connecting to adb used up a turn | "Reuse one time limit helper" |
+
 `scutil` committing after a failed `get` was examined and is harmless: both commands read the same snapshot.
 
 Open items are in `TASK_BACKLOG.md`.
